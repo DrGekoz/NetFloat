@@ -15,7 +15,7 @@ use sampler::Shared;
 /// Resting size of the widget, in logical pixels.
 pub const PILL: (f64, f64) = (208.0, 36.0);
 /// Expanded size of the widget, in logical pixels.
-pub const CARD: (f64, f64) = (380.0, 150.0);
+pub const CARD: (f64, f64) = (380.0, 156.0);
 /// Gap between the widget and the work-area edge on first run.
 const MARGIN: i32 = 12;
 /// Sampling cadence. Made configurable in the settings ticket.
@@ -79,6 +79,7 @@ pub fn run() {
                 .build()?;
 
             park_bottom_right(&window);
+            hide_from_alt_tab(&window);
 
             sampler::spawn(app.handle().clone(), shared.clone(), CADENCE);
             Ok(())
@@ -86,6 +87,27 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running NetFloat");
 }
+
+/// Keep the widget out of Alt-Tab. Tauri's `skip_taskbar` removes the taskbar
+/// button through the shell API, but a plain window still appears in the
+/// Alt-Tab switcher; the tool-window style is what actually keeps it out.
+#[cfg(windows)]
+fn hide_from_alt_tab(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    };
+
+    if let Ok(handle) = window.hwnd() {
+        let hwnd = handle.0 as *mut core::ffi::c_void;
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW as isize);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_from_alt_tab(_window: &tauri::WebviewWindow) {}
 
 /// Put the widget bottom-right of the primary monitor's work area.
 fn park_bottom_right(window: &tauri::WebviewWindow) {

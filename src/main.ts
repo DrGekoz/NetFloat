@@ -201,6 +201,13 @@ async function boot() {
     requestAnimationFrame(() => wave.resize());
   }
 
+  if (params.get("stage") === "1") {
+    document.body.classList.add("staged");
+    const stage = document.getElementById("stage")!;
+    stage.style.width = wantsCard ? "380px" : "208px";
+    stage.style.height = wantsCard ? "156px" : "36px";
+  }
+
   if (params.get("debug") === "1") {
     const rect = (selector: string) => {
       const node = document.querySelector(selector);
@@ -215,6 +222,9 @@ async function boot() {
       `card=${rect("#card")}`,
       `wave=${rect("#wave")}`,
       `rates=${rect(".rates")}`,
+      `downCol=${rect(".col.down")}`,
+      `upCol=${rect(".col.up")}`,
+      `upText=${document.getElementById("card-up")?.textContent}`,
       `meta=${rect(".meta")}`,
       `rows=${getComputedStyle(document.getElementById("card")!).gridTemplateRows}`,
       `pillDisplay=${getComputedStyle(document.getElementById("pill")!).display}`,

@@ -68,7 +68,9 @@ def main() -> int:
     print(f"topmost:  {bool(style & WS_EX_TOPMOST)}")
     print(f"toolwindow (hidden from taskbar/alt-tab): {bool(style & WS_EX_TOOLWINDOW)}")
 
-    shot = Path(r"F:\aaaaaVIBECODING\NetFloat\assets\_shots\live-window.png")
+    shot_arg = sys.argv[1] if len(sys.argv) > 1 else "live-window.png"
+    shot = Path(shot_arg).resolve()
+    shot.parent.mkdir(parents=True, exist_ok=True)
     pad = 24
     box = (
         max(0, rect.left - pad),
