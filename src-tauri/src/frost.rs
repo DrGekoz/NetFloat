@@ -106,55 +106,89 @@ impl Frame {
     }
 
     fn blur_horizontal(&mut self, radius: usize, scratch: &mut [u8]) {
-        let window = radius * 2 + 1;
+        let width = self.width;
+        let radius = radius as isize;
         for y in 0..self.height {
-            let row = y * self.width;
-            let mut sums = [0u32; 3];
-            for dx in 0..window {
-                let x = dx.min(self.width - 1);
+            let row = y * width;
+            let mut sums = [0i64; 3];
+
+            // Seed with the window centred on x = 0: [0 ..= radius], clipped.
+            for i in 0..=(radius as usize).min(width - 1) {
                 for c in 0..3 {
-                    sums[c] += u32::from(self.pixels[(row + x) * 4 + c]);
+                    sums[c] += i64::from(self.pixels[(row + i) * 4 + c]);
                 }
             }
-            for x in 0..self.width {
+
+            for x in 0..width {
+                if x > 0 {
+                    // Slide: drop the index that just left the window, add the one
+                    // that just entered. Clipping at both edges keeps the sum honest.
+                    let leaving = x as isize - 1 - radius;
+                    if leaving >= 0 {
+                        let index = (row + leaving as usize) * 4;
+                        for c in 0..3 {
+                            sums[c] -= i64::from(self.pixels[index + c]);
+                        }
+                    }
+                    let entering = x as isize + radius;
+                    if entering < width as isize {
+                        let index = (row + entering as usize) * 4;
+                        for c in 0..3 {
+                            sums[c] += i64::from(self.pixels[index + c]);
+                        }
+                    }
+                }
+
+                let left = (x as isize - radius).max(0) as usize;
+                let right = (x as isize + radius).min(width as isize - 1) as usize;
+                let count = (right - left + 1) as i64;
                 for c in 0..3 {
-                    scratch[(row + x) * 4 + c] = (sums[c] / window as u32) as u8;
+                    scratch[(row + x) * 4 + c] = (sums[c] / count).clamp(0, 255) as u8;
                 }
                 scratch[(row + x) * 4 + 3] = 255;
-
-                let leaving = x.saturating_sub(radius).min(self.width - 1);
-                let entering = (x + radius + 1).min(self.width - 1);
-                for c in 0..3 {
-                    sums[c] -= u32::from(self.pixels[(row + leaving) * 4 + c]);
-                    sums[c] += u32::from(self.pixels[(row + entering) * 4 + c]);
-                }
             }
         }
         self.pixels.copy_from_slice(scratch);
     }
 
     fn blur_vertical(&mut self, radius: usize, scratch: &mut [u8]) {
-        let window = radius * 2 + 1;
-        for x in 0..self.width {
-            let mut sums = [0u32; 3];
-            for dy in 0..window {
-                let y = dy.min(self.height - 1);
+        let width = self.width;
+        let height = self.height;
+        let radius = radius as isize;
+        for x in 0..width {
+            let mut sums = [0i64; 3];
+
+            for i in 0..=(radius as usize).min(height - 1) {
                 for c in 0..3 {
-                    sums[c] += u32::from(self.pixels[(y * self.width + x) * 4 + c]);
+                    sums[c] += i64::from(self.pixels[(i * width + x) * 4 + c]);
                 }
             }
-            for y in 0..self.height {
-                for c in 0..3 {
-                    scratch[(y * self.width + x) * 4 + c] = (sums[c] / window as u32) as u8;
-                }
-                scratch[(y * self.width + x) * 4 + 3] = 255;
 
-                let leaving = y.saturating_sub(radius).min(self.height - 1);
-                let entering = (y + radius + 1).min(self.height - 1);
-                for c in 0..3 {
-                    sums[c] -= u32::from(self.pixels[(leaving * self.width + x) * 4 + c]);
-                    sums[c] += u32::from(self.pixels[(entering * self.width + x) * 4 + c]);
+            for y in 0..height {
+                if y > 0 {
+                    let leaving = y as isize - 1 - radius;
+                    if leaving >= 0 {
+                        let index = ((leaving as usize) * width + x) * 4;
+                        for c in 0..3 {
+                            sums[c] -= i64::from(self.pixels[index + c]);
+                        }
+                    }
+                    let entering = y as isize + radius;
+                    if entering < height as isize {
+                        let index = ((entering as usize) * width + x) * 4;
+                        for c in 0..3 {
+                            sums[c] += i64::from(self.pixels[index + c]);
+                        }
+                    }
                 }
+
+                let top = (y as isize - radius).max(0) as usize;
+                let bottom = (y as isize + radius).min(height as isize - 1) as usize;
+                let count = (bottom - top + 1) as i64;
+                for c in 0..3 {
+                    scratch[(y * width + x) * 4 + c] = (sums[c] / count).clamp(0, 255) as u8;
+                }
+                scratch[(y * width + x) * 4 + 3] = 255;
             }
         }
         self.pixels.copy_from_slice(scratch);
@@ -565,6 +599,43 @@ mod tests {
         let right = (4 * 40 + 38) * 4;
         assert!(f.pixels[left] < 40, "left {}", f.pixels[left]);
         assert!(f.pixels[right] > 210, "right {}", f.pixels[right]);
+    }
+
+    #[test]
+    fn blur_keeps_a_flat_image_flat() {
+        // A constant frame must stay that value: any drift means the running sum
+        // is unbalanced (the bug was an off-by-one leaving index).
+        let mut f = frame(37, 23, [77, 88, 99]);
+        f.blur(6, 2);
+        for pixel in f.pixels.chunks_exact(4) {
+            assert_eq!(&pixel[0..3], &[77, 88, 99]);
+        }
+    }
+
+    #[test]
+    fn blur_does_not_wrap_around() {
+        // u8 arithmetic that underflows wraps to 255; a mid grey must never
+        // produce bright speckle.
+        let mut f = Frame::new(9, 5);
+        for (i, pixel) in f.pixels.chunks_exact_mut(4).enumerate() {
+            let value = if i % 2 == 0 { 0 } else { 255 };
+            pixel[0] = value;
+            pixel[1] = value;
+            pixel[2] = value;
+            pixel[3] = 255;
+        }
+        let before: i64 = f.pixels.chunks_exact(4).map(|p| i64::from(p[0])).sum();
+        f.blur(3, 2);
+        let after: i64 = f.pixels.chunks_exact(4).map(|p| i64::from(p[0])).sum();
+        let count = (f.width * f.height) as i64;
+        let mean_shift = ((after - before) as f64 / count as f64).abs();
+        assert!(mean_shift < 12.0, "brightness drifted by {mean_shift}");
+        // A two-tone image blurred twice is a smooth wash: nothing should survive at
+        // the extremes, and nothing should have wrapped around to the other end.
+        assert!(
+            f.pixels.chunks_exact(4).all(|p| (25..=230).contains(&p[0])),
+            "blur left hard extremes or wrapped"
+        );
     }
 
     #[test]

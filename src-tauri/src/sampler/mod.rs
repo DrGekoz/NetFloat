@@ -13,7 +13,10 @@ use tauri::{AppHandle, Emitter};
 use crate::config::{Config, ConfigStore};
 use crate::history::{Store, Totals};
 use crate::model::{Latency, Metrics, Rate, Size, Snapshot};
-use crate::themes::{PaletteDto, Registry};
+use crate::themes::{PaletteDto, Registry, BUILTINS};
+
+/// How many palettes ship with the app, for the startup summary.
+const BUILTIN_THEME_COUNT: usize = BUILTINS.len();
 use crate::units::UnitMode;
 
 /// Default latency probe target, re-exported for the config defaults.
@@ -41,6 +44,11 @@ pub struct Shared {
     pub theme: Mutex<PaletteDto>,
     /// Which backdrop the window actually got: `dwm`, `capture` or `off`.
     pub backdrop: Mutex<String>,
+    /// Sampling interval in milliseconds; the settings change it live.
+    pub cadence_ms: std::sync::atomic::AtomicU64,
+    /// The webview's device pixel ratio, reported by the UI. The window's own DPI
+    /// says 1.0 on this machine while the layout runs at 1.19.
+    pub ui_scale: Mutex<f64>,
 }
 
 impl Shared {
@@ -51,7 +59,34 @@ impl Shared {
         let config = settings.load();
         let registry = Registry::load();
         let theme = registry.resolve(&config.theme);
+        let config_cadence = config.cadence_ms;
+
+
         let mode = UnitMode::from_name(&config.units);
+
+        // Say where the settings live and what was loaded, once per launch: this is
+        // the first thing to check when the widget behaves unlike its config file.
+        eprintln!("netfloat: settings {}", settings.path().display());
+        eprintln!(
+            "netfloat: {} themes ({} custom), units {}, cadence {}ms",
+            BUILTIN_THEME_COUNT + registry.custom_count(),
+            registry.custom_count(),
+            mode.as_name(),
+            config.cadence_ms
+        );
+
+        // The registry is the truth for autostart: if it was removed in Task
+        // Manager, the toggle should say so rather than repeat the config file.
+        let mut config = config;
+        let registered = crate::autostart::is_enabled();
+        if config.autostart != registered {
+            eprintln!(
+                "netfloat: autostart {} in the registry, settings said {}",
+                if registered { "is" } else { "is not" },
+                config.autostart
+            );
+            config.autostart = registered;
+        }
 
         Self {
             last: Mutex::new(None),
@@ -63,6 +98,8 @@ impl Shared {
             registry,
             theme: Mutex::new(theme),
             backdrop: Mutex::new("capture".to_string()),
+            cadence_ms: std::sync::atomic::AtomicU64::new(config_cadence),
+            ui_scale: Mutex::new(1.0),
         }
     }
 
@@ -111,7 +148,7 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
         .expect("failed to spawn the sampler thread");
 }
 
-fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
+fn run(app: AppHandle, shared: Arc<Shared>, _cadence: Duration) {
     let mut net = NetSampler::new();
     let mut vitals = SystemSampler::new();
     let mut gpu = GpuSampler::new();
@@ -130,7 +167,25 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
     let mut previous = Instant::now();
 
     loop {
-        std::thread::sleep(cadence);
+        // Re-read every tick: a settings change to the cadence applies on the next
+        // sample instead of after a restart.
+        let interval = shared
+            .cadence_ms
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .clamp(crate::config::CADENCE_RANGE.0, crate::config::CADENCE_RANGE.1);
+        std::thread::sleep(Duration::from_millis(interval));
+
+        // The probe target follows the config too, without restarting its thread.
+        if let Ok(config) = shared.config.lock() {
+            if let Ok(mut target) = latency_state.target.lock() {
+                if target.0 != config.latency_host || target.1 != config.latency_port {
+                    *target = (config.latency_host.clone(), config.latency_port);
+                }
+            }
+            latency_state
+                .enabled
+                .store(config.latency_enabled, std::sync::atomic::Ordering::Relaxed);
+        }
 
         let now = Instant::now();
         let elapsed = now.duration_since(previous).as_secs_f64().max(0.001);

@@ -1,5 +1,6 @@
 //! NetFloat: a breathing network and system widget for the desktop.
 
+mod autostart;
 mod config;
 mod frost;
 mod history;
@@ -23,21 +24,54 @@ pub const PILL: (f64, f64) = (208.0, 36.0);
 pub const CARD: (f64, f64) = (380.0, 184.0);
 /// Size while the theme picker is open: the card plus a scrolling palette list.
 pub const PICKER: (f64, f64) = (380.0, 296.0);
+/// Size of the settings surface.
+pub const SETTINGS: (f64, f64) = (380.0, 300.0);
 /// Gap between the widget and the work-area edge on first run.
 const MARGIN: i32 = 12;
 /// Sampling cadence. Made configurable in the settings ticket.
 const CADENCE: Duration = Duration::from_millis(1000);
 
+/// The window's real DPI scale.
+///
+/// `scale_factor()` reported 1.0 on a 119% display while the webview rendered at
+/// 1.19, which sized every surface to 84% of its design and pushed the last row
+/// out of the card. `GetDpiForWindow` is the authority the webview itself uses.
+#[cfg(windows)]
+fn dpi_scale(window: &tauri::WebviewWindow) -> f64 {
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+
+    if let Ok(handle) = window.hwnd() {
+        let dpi = unsafe { GetDpiForWindow(handle.0 as *mut core::ffi::c_void) };
+        if dpi > 0 {
+            return f64::from(dpi) / 96.0;
+        }
+    }
+    1.0
+}
+
+#[cfg(not(windows))]
+fn dpi_scale(window: &tauri::WebviewWindow) -> f64 {
+    window.scale_factor().unwrap_or(1.0)
+}
+
 /// Grow or shrink the widget to a named surface, keeping its bottom-right corner
 /// pinned so it expands up and to the left and never leaves the screen.
 #[tauri::command]
-fn set_surface(window: tauri::WebviewWindow, surface: String) -> Result<(), String> {
+fn set_surface(
+    window: tauri::WebviewWindow,
+    surface: String,
+    state: tauri::State<'_, Arc<Shared>>,
+) -> Result<(), String> {
+    eprintln!("netfloat: surface -> {surface}");
     let (width, height) = match surface.as_str() {
         "rest" => PILL,
         "picker" => PICKER,
+        "settings" => SETTINGS,
         _ => CARD,
     };
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    // Prefer the ratio the webview is actually laying out with.
+    let reported = *state.ui_scale.lock().unwrap();
+    let scale = if reported > 0.5 { reported } else { dpi_scale(&window) };
     let current_size = window.outer_size().map_err(|e| e.to_string())?;
     let current_pos = window.outer_position().map_err(|e| e.to_string())?;
 
@@ -86,6 +120,159 @@ fn set_theme(
     Ok(palette)
 }
 
+/// The settings as they stand, for the settings surface.
+#[tauri::command]
+fn config_get(state: tauri::State<'_, Arc<Shared>>) -> config::Config {
+    state.config.lock().unwrap().clone()
+}
+
+/// Apply a partial settings patch: merge, clamp, persist, and make it live.
+///
+/// Every option except autostart takes effect immediately. Autostart is written to
+/// the registry now and used the next time Windows starts, which is the whole
+/// meaning of the setting.
+#[tauri::command]
+fn config_set(
+    patch: serde_json::Value,
+    state: tauri::State<'_, Arc<Shared>>,
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<config::Config, String> {
+    let previous = state.config.lock().unwrap().clone();
+    let mut config = previous.clone();
+
+    if let Some(object) = patch.as_object() {
+        for (key, value) in object {
+            match key.as_str() {
+                "theme" => {
+                    if let Some(text) = value.as_str() {
+                        config.theme = text.to_string();
+                    }
+                }
+                "units" => {
+                    if let Some(text) = value.as_str() {
+                        config.units = text.to_string();
+                    }
+                }
+                "cadence_ms" => {
+                    if let Some(number) = value.as_u64() {
+                        config.cadence_ms = number;
+                    }
+                }
+                "opacity" => {
+                    if let Some(number) = value.as_f64() {
+                        config.opacity = number;
+                    }
+                }
+                "monitor" => {
+                    if let Some(number) = value.as_u64() {
+                        config.monitor = number as usize;
+                    }
+                }
+                "latency_host" => {
+                    if let Some(text) = value.as_str() {
+                        config.latency_host = text.to_string();
+                    }
+                }
+                "latency_port" => {
+                    if let Some(number) = value.as_u64() {
+                        config.latency_port = number as u16;
+                    }
+                }
+                "latency_enabled" => {
+                    if let Some(flag) = value.as_bool() {
+                        config.latency_enabled = flag;
+                    }
+                }
+                "autostart" => {
+                    if let Some(flag) = value.as_bool() {
+                        config.autostart = flag;
+                    }
+                }
+                "reduced_motion" => {
+                    if let Some(flag) = value.as_bool() {
+                        config.reduced_motion = flag;
+                    }
+                }
+                "hotkey" => {
+                    if let Some(text) = value.as_str() {
+                        config.hotkey = text.to_string();
+                    }
+                }
+                "show_pcm" => {
+                    if let Some(flag) = value.as_bool() {
+                        config.show_pcm = flag;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let notes = config.clamp();
+    for note in &notes {
+        eprintln!("netfloat: {note}");
+    }
+
+    // The one setting that reaches outside the app.
+    if config.autostart != previous.autostart {
+        autostart::set(config.autostart)?;
+    }
+
+    // A theme name that does not exist resolves to the default, and the name in the
+    // file is corrected to match reality rather than left pointing at nothing.
+    let resolved = state.registry.resolve(&config.theme);
+    config.theme = resolved.name.clone();
+
+    state.settings.save(&config).map_err(|error| error.to_string())?;
+    *state.mode.lock().unwrap() = Some(units::UnitMode::from_name(&config.units));
+    state
+        .cadence_ms
+        .store(config.cadence_ms, std::sync::atomic::Ordering::Relaxed);
+
+    if config.monitor != previous.monitor {
+        park_bottom_right(&window, config.monitor);
+    }
+    if config.theme != previous.theme {
+        *state.theme.lock().unwrap() = resolved;
+    }
+
+    *state.config.lock().unwrap() = config.clone();
+    let _ = tauri::Emitter::emit(&app, "netfloat://config", &config);
+    Ok(config)
+}
+
+/// The webview's device pixel ratio. Sent once at startup and whenever it
+/// changes, because it is the only figure that matches what CSS is laid out in.
+#[tauri::command]
+fn set_ui_scale(scale: f64, state: tauri::State<'_, Arc<Shared>>) {
+    if scale.is_finite() && scale >= 0.5 && scale <= 4.0 {
+        *state.ui_scale.lock().unwrap() = scale;
+    }
+}
+
+/// One line to stderr from the UI, for harness runs. Only used when
+/// `NETFLOAT_DEBUG_LAYOUT` is set, so a normal launch stays quiet.
+#[tauri::command]
+fn debug_note(text: String) {
+    eprintln!("netfloat: ui {text}");
+}
+
+/// Whether the UI should report its layout.
+#[tauri::command]
+fn debug_layout_enabled() -> bool {
+    std::env::var_os("NETFLOAT_DEBUG_LAYOUT").is_some()
+}
+
+/// How many monitors the settings can offer.
+#[tauri::command]
+fn monitor_count(window: tauri::WebviewWindow) -> usize {
+    window
+        .available_monitors()
+        .map(|monitors| monitors.len())
+        .unwrap_or(1)
+}
+
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
@@ -103,7 +290,13 @@ pub fn run() {
             themes_list,
             active_theme,
             set_theme,
-            frost_backdrop
+            frost_backdrop,
+            config_get,
+            config_set,
+            monitor_count,
+            debug_note,
+            debug_layout_enabled,
+            set_ui_scale
         ])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -118,7 +311,8 @@ pub fn run() {
                 .focused(false)
                 .build()?;
 
-            park_bottom_right(&window);
+            let start_monitor = shared.config.lock().unwrap().monitor;
+            park_bottom_right(&window, start_monitor);
             hide_from_alt_tab(&window);
 
             // Backdrop: ask DWM in the order that works, and fall back to
@@ -174,7 +368,7 @@ fn frost_backdrop(
     if state.backdrop.lock().unwrap().as_str() != "capture" {
         return Ok(None);
     }
-    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let scale = dpi_scale(&window);
     let position = window.outer_position().map_err(|error| error.to_string())?;
     let size = window.outer_size().map_err(|error| error.to_string())?;
 
@@ -223,9 +417,32 @@ fn hide_from_alt_tab(window: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn hide_from_alt_tab(_window: &tauri::WebviewWindow) {}
 
+/// Put the widget bottom-right of the chosen monitor's work area.
+fn park_bottom_right(window: &tauri::WebviewWindow, monitor: usize) {
+    // A monitor index the user picked in a config file or a settings panel may no
+    // longer exist; fall back rather than parking somewhere random.
+    if monitor > 0 {
+        if let Ok(monitors) = window.available_monitors() {
+            if let Some(target) = monitors.get(monitor) {
+                let scale = dpi_scale(window);
+                let size = target.size();
+                let position = target.position();
+                let target_w = (PILL.0 * scale).round() as i32;
+                let target_h = (PILL.1 * scale).round() as i32;
+                let x = position.x + size.width as i32 - target_w - MARGIN;
+                let y = position.y + size.height as i32 - target_h - MARGIN;
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+                return;
+            }
+            eprintln!("netfloat: no monitor {monitor}, parking on the primary");
+        }
+    }
+    park_bottom_right_primary(window);
+}
+
 /// Put the widget bottom-right of the primary monitor's work area.
-fn park_bottom_right(window: &tauri::WebviewWindow) {
-    let scale = window.scale_factor().unwrap_or(1.0);
+fn park_bottom_right_primary(window: &tauri::WebviewWindow) {
+    let scale = dpi_scale(window);
     let target_w = (PILL.0 * scale).round() as i32;
     let target_h = (PILL.1 * scale).round() as i32;
 

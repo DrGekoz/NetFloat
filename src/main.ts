@@ -28,7 +28,7 @@ interface Latency {
   health: "good" | "slow" | "bad" | "timeout";
 }
 
-type Surface = "rest" | "card" | "picker";
+type Surface = "rest" | "card" | "picker" | "settings";
 
 interface PaletteDto {
   name: string;
@@ -63,7 +63,9 @@ interface Snapshot {
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const params = new URLSearchParams(window.location.search);
-const wantsCard = params.get("state") === "card" || params.get("state") === "picker";
+const wantsSettings = params.get("state") === "settings";
+const wantsCard =
+  params.get("state") === "card" || params.get("state") === "picker" || wantsSettings;
 const wantsPicker = params.get("state") === "picker";
 
 const app = document.getElementById("app")!;
@@ -91,9 +93,39 @@ function setSurface(next: Surface) {
     void invoke("set_surface", { surface: next });
     // The window moves and resizes; recapture once it has settled.
     window.setTimeout(() => void refreshFrost(), 220);
+    window.setTimeout(() => void reportLayout(), 260);
   }
   // Resizing the window changes the canvas box; re-measure on the next frame.
   requestAnimationFrame(() => wave.resize());
+}
+
+let debugLayout = false;
+
+/** One line of CSS rects to stderr, for harness runs only. */
+async function reportLayout() {
+  if (!invoke || !debugLayout) return;
+  const describe = (selector: string) => {
+    const node = document.querySelector(selector);
+    if (!node) return `${selector}=missing`;
+    const box = node.getBoundingClientRect();
+    return `${selector}=${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+  };
+  const report = [
+    describe("#pill"),
+    describe("#card"),
+    describe(".meta"),
+    describe("#latency"),
+    describe("#theme-chip"),
+    describe("#gear"),
+    `dpr=${window.devicePixelRatio}`,
+    `viewport=${window.innerWidth}x${window.innerHeight}`,
+    `state=${app.dataset.state}`,
+  ].join(" | ");
+  try {
+    await invoke("debug_note", { text: report });
+  } catch {
+    // Diagnostics must never break the widget.
+  }
 }
 
 /** Capture the desktop around the widget, already blurred by Rust, and use it as
@@ -138,7 +170,7 @@ app.addEventListener("click", (event) => {
   const target = event.target as HTMLElement | null;
   // The picker and the theme chip manage their own clicks; a click inside them
   // must not also toggle the pin underneath.
-  if (target && target.closest("#picker, .theme-chip")) return;
+  if (target && target.closest("#picker, #settings, .theme-chip, .gear")) return;
   pinned = !pinned;
   if (pinned) expand();
   else if (surface !== "rest") setSurface("rest");
@@ -148,6 +180,10 @@ window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (surface === "picker") {
     closePicker();
+    return;
+  }
+  if (surface === "settings") {
+    closeSettings();
     return;
   }
   if (pinned) {
@@ -238,11 +274,25 @@ function rgba(hex: string, alpha: number) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/** Replace the alpha of an rgba() colour, so one setting controls glass opacity
+ * for every theme without any palette having to know about it. */
+function withAlpha(colour: string, alpha: number) {
+  const match = /rgba?\(([^)]+)\)/.exec(colour);
+  const clamped = Math.max(0.05, Math.min(1, alpha));
+  if (!match) return colour;
+  const parts = match[1].split(",").map((value) => Number.parseFloat(value.trim()));
+  if (parts.length < 3) return colour;
+  return `rgba(${Math.round(parts[0])}, ${Math.round(parts[1])}, ${Math.round(parts[2])}, ${clamped.toFixed(3)})`;
+}
+
 /** Push a palette into the CSS custom properties every surface reads. */
 function applyPalette(palette: PaletteDto) {
   const root = document.documentElement.style;
-  root.setProperty("--bg", palette.background);
-  root.setProperty("--bg-hover", palette.background);
+  // Opacity is independent of the theme: the palette supplies the colour, the
+  // setting supplies the alpha.
+  const wash = withAlpha(palette.background, config?.opacity ?? 0.58);
+  root.setProperty("--bg", wash);
+  root.setProperty("--bg-hover", wash);
   root.setProperty("--text", palette.text);
   root.setProperty("--muted", palette.muted);
   root.setProperty("--dim", palette.dim);
@@ -331,11 +381,221 @@ function closePicker() {
   setSurface("card");
 }
 
+document.getElementById("gear")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (surface === "settings") closeSettings();
+  else openSettings();
+});
+
 document.getElementById("theme-chip")?.addEventListener("click", (event) => {
   event.stopPropagation();
   if (surface === "picker") closePicker();
   else openPicker();
 });
+
+/* ---------------- settings ---------------- */
+
+interface ConfigView {
+  theme: string;
+  units: string;
+  cadence_ms: number;
+  opacity: number;
+  monitor: number;
+  latency_host: string;
+  latency_port: number;
+  latency_enabled: boolean;
+  autostart: boolean;
+  reduced_motion: boolean;
+  hotkey: string;
+  show_pcm: boolean;
+}
+
+let config: ConfigView | null = null;
+let monitorCount = 1;
+
+function settingRow(label: string, controls: HTMLElement[]): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "setting";
+  const name = document.createElement("span");
+  name.className = "setting-label";
+  name.textContent = label;
+  const holder = document.createElement("div");
+  holder.className = "setting-controls";
+  holder.append(...controls);
+  row.append(name, holder);
+  return row;
+}
+
+function choice(text: string, active: boolean, onPick: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "choice";
+  button.textContent = text;
+  button.setAttribute("aria-pressed", active ? "true" : "false");
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onPick();
+  });
+  return button;
+}
+
+/** Merge a patch, let Rust clamp it, and take the result as the truth. */
+async function patch(patchBody: Partial<ConfigView>) {
+  if (!invoke) {
+    if (config) config = { ...config, ...patchBody };
+    renderSettings();
+    return;
+  }
+  try {
+    config = (await invoke("config_set", { patch: patchBody })) as ConfigView;
+    applyConfig();
+    renderSettings();
+  } catch (error) {
+    console.error("netfloat: settings change failed", error);
+  }
+}
+
+function applyConfig() {
+  if (!config) return;
+  document.body.classList.toggle("reduced-motion", config.reduced_motion);
+  // Opacity is independent of the theme: the theme supplies the colour, this
+  // scales its alpha, so every palette gets the same transparency control.
+  if (activePalette) applyPalette(activePalette);
+}
+
+function renderSettings() {
+  const rows = document.getElementById("settings-rows");
+  if (!rows || !config) return;
+  rows.replaceChildren();
+
+  rows.append(
+    settingRow("theme", [
+      choice(config.theme, true, () => {
+        openPicker();
+      }),
+    ]),
+  );
+
+  rows.append(
+    settingRow("units", [
+      choice("bytes", config.units === "bytes", () => void patch({ units: "bytes" })),
+      choice("bits", config.units === "bits", () => void patch({ units: "bits" })),
+    ]),
+  );
+
+  rows.append(
+    settingRow("cadence", [
+      choice("0.5s", config.cadence_ms === 500, () => void patch({ cadence_ms: 500 })),
+      choice("1s", config.cadence_ms === 1000, () => void patch({ cadence_ms: 1000 })),
+      choice("2s", config.cadence_ms === 2000, () => void patch({ cadence_ms: 2000 })),
+    ]),
+  );
+
+  rows.append(
+    settingRow("opacity", [
+      choice("35%", config.opacity < 0.42, () => void patch({ opacity: 0.35 })),
+      choice("45%", config.opacity >= 0.42 && config.opacity < 0.52, () => void patch({ opacity: 0.45 })),
+      choice("58%", config.opacity >= 0.52 && config.opacity < 0.65, () => void patch({ opacity: 0.58 })),
+      choice("75%", config.opacity >= 0.65, () => void patch({ opacity: 0.75 })),
+    ]),
+  );
+
+  const latencyChoices = [
+    choice(config.latency_enabled ? "on" : "off", config.latency_enabled, () =>
+      void patch({ latency_enabled: !config?.latency_enabled }),
+    ),
+  ];
+  for (const host of ["1.1.1.1", "8.8.8.8", "9.9.9.9"]) {
+    latencyChoices.push(
+      choice(host, config.latency_host === host, () => void patch({ latency_host: host })),
+    );
+  }
+  rows.append(settingRow("latency", latencyChoices));
+
+  const monitorChoices: HTMLButtonElement[] = [];
+  for (let index = 0; index < Math.max(1, monitorCount) && index < 4; index += 1) {
+    monitorChoices.push(
+      choice(
+        index === 0 ? "main" : `${index + 1}`,
+        config.monitor === index,
+        () => void patch({ monitor: index }),
+      ),
+    );
+  }
+  rows.append(settingRow("monitor", monitorChoices));
+
+  rows.append(
+    settingRow("motion", [
+      choice("full", !config.reduced_motion, () => void patch({ reduced_motion: false })),
+      choice("reduced", config.reduced_motion, () => void patch({ reduced_motion: true })),
+    ]),
+  );
+
+  rows.append(
+    settingRow("autostart", [
+      choice(config.autostart ? "on" : "off", true, () =>
+        void patch({ autostart: !config?.autostart }),
+      ),
+    ]),
+  );
+
+  rows.append(
+    settingRow("hotkey", [choice(config.hotkey, true, () => undefined)]),
+  );
+
+  const path = document.getElementById("settings-path");
+  if (path) path.textContent = "%APPDATA%\\NetFloat\\config.toml";
+}
+
+function openSettings() {
+  pinned = true;
+  if (!config) {
+    void loadConfig();
+  } else {
+    renderSettings();
+  }
+  setSurface("settings");
+}
+
+function closeSettings() {
+  pinned = false;
+  setSurface("card");
+}
+
+async function loadConfig() {
+  if (!invoke) {
+    config = DEMO_CONFIG;
+  } else {
+    try {
+      const [loaded, count] = await Promise.all([
+        invoke("config_get") as Promise<ConfigView>,
+        invoke("monitor_count") as Promise<number>,
+      ]);
+      config = loaded;
+      monitorCount = typeof count === "number" ? count : 1;
+    } catch (error) {
+      console.error("netfloat: could not read the settings", error);
+      return;
+    }
+  }
+  applyConfig();
+  renderSettings();
+}
+
+const DEMO_CONFIG: ConfigView = {
+  theme: "atelier",
+  units: "bytes",
+  cadence_ms: 1000,
+  opacity: 0.58,
+  monitor: 0,
+  latency_host: "1.1.1.1",
+  latency_port: 443,
+  latency_enabled: true,
+  autostart: false,
+  reduced_motion: false,
+  hotkey: "Ctrl+Alt+N",
+  show_pcm: true,
+};
 
 /* ---------------- rendering ---------------- */
 
@@ -498,7 +758,41 @@ async function boot() {
     activePalette = current;
     applyPalette(activePalette);
 
+    // Tell Rust the ratio the layout actually uses, then re-apply the current
+    // surface so the window matches its CSS size.
+    try {
+      await call("set_ui_scale", { scale: window.devicePixelRatio });
+      await call("set_surface", { surface });
+    } catch (error) {
+      console.error("netfloat: could not report the pixel ratio", error);
+    }
+
+    await loadConfig();
     await refreshFrost();
+
+    try {
+      debugLayout = (await call("debug_layout_enabled")) === true;
+      if (debugLayout) {
+        const describe = (selector: string) => {
+          const node = document.querySelector(selector);
+          if (!node) return `${selector}=missing`;
+          const box = node.getBoundingClientRect();
+          return `${selector}=${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+        };
+        const report = [
+          describe("#card"),
+          describe(".meta"),
+          describe("#latency"),
+          describe("#theme-chip"),
+          describe("#gear"),
+          `dpr=${window.devicePixelRatio}`,
+          `viewport=${window.innerWidth}x${window.innerHeight}`,
+        ].join(" | ");
+        await call("debug_note", { text: report });
+      }
+    } catch (error) {
+      console.error("netfloat: layout report failed", error);
+    }
     // The desktop behind can change at any time; refresh while we are visible.
     window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshFrost();
@@ -516,15 +810,20 @@ async function boot() {
   } else {
     palettes = DEMO_PALETTES;
     activePalette = DEMO_PALETTES[0];
+    config = DEMO_CONFIG;
     applyPalette(activePalette);
     applySnapshot(buildDemoSnapshot());
   }
 
   if (wantsCard) {
     pinned = true;
-    surface = wantsPicker ? "picker" : "card";
+    surface = wantsSettings ? "settings" : wantsPicker ? "picker" : "card";
     app.dataset.state = surface;
     if (wantsPicker) buildPicker();
+    if (wantsSettings) {
+      if (!config) config = DEMO_CONFIG;
+      renderSettings();
+    }
     requestAnimationFrame(() => wave.resize());
   }
 
@@ -532,7 +831,13 @@ async function boot() {
     document.body.classList.add("staged");
     const stage = document.getElementById("stage")!;
     stage.style.width = wantsCard ? "380px" : "208px";
-    stage.style.height = wantsPicker ? "296px" : wantsCard ? "184px" : "36px";
+    stage.style.height = wantsSettings
+      ? "300px"
+      : wantsPicker
+        ? "296px"
+        : wantsCard
+          ? "184px"
+          : "36px";
   }
 
   if (params.get("debug") === "1") {
@@ -563,7 +868,7 @@ async function boot() {
       `meters=${rect(".meters")}`,
       `meta=${rect(".meta")}`,
       `picker=${rect("#picker")}`,
-      `chipRel=${rel("#theme-chip", "#card")} latencyRel=${rel("#latency", "#card")} metaRel=${rel(".meta", "#card")}`,
+      `gearRel=${rel("#gear", "#card")} chipRel=${rel("#theme-chip", "#card")} latencyRel=${rel("#latency", "#card")} metaRel=${rel(".meta", "#card")}`,
       `themeChip=${rect("#theme-chip")} text=${document.getElementById("theme-chip")?.textContent}`,
       `swatches=${document.querySelectorAll(".swatch").length}`,
       `swatchRel=${(() => { const buttons = document.querySelectorAll(".swatch"); const second = buttons[1]; const picker = document.getElementById("picker"); if (!second || !picker) return "missing"; const b = second.getBoundingClientRect(); const p = picker.getBoundingClientRect(); return `${Math.round(b.x - p.x)},${Math.round(b.y - p.y)} ${Math.round(b.width)}x${Math.round(b.height)}`; })()}`,

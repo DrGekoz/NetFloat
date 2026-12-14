@@ -335,13 +335,23 @@ body.staged {
 .meta-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  /* Pinned right and never shrunk, so the chips keep their hit areas no matter
+     how long the totals are; the totals truncate instead. */
+  flex: 0 0 auto;
+}
+
+.today {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .theme-chip {
-  padding: 0;
-  border: 0;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
   background: none;
   color: var(--dim);
   font-family: var(--font);
@@ -440,4 +450,127 @@ body.staged {
 .swatch-bar {
   height: 3px;
   border-radius: 2px;
+}
+
+/* ---------- settings ---------- */
+
+#settings {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+#app[data-state="settings"] #settings {
+  display: flex;
+}
+
+#app[data-state="settings"] #pill,
+#app[data-state="settings"] #card,
+#app[data-state="settings"] #picker {
+  display: none;
+}
+
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.setting {
+  display: grid;
+  grid-template-columns: 86px 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.setting-label {
+  color: var(--dim);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.setting-controls {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.choice {
+  flex: 1;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 9.5px;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.choice:hover,
+.choice:focus-visible {
+  border-color: var(--border-strong);
+  color: var(--text);
+  outline: none;
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.settings-note {
+  color: var(--dim);
+  font-size: 8.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.reduced-motion .glass,
+body.reduced-motion .wave {
+  transition: none;
+}
+
+.gear {
+  /* A real 18x16 target: an 8px glyph is not something a human can hit. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--dim);
+  font-family: var(--font);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gear:hover,
+.gear:focus-visible {
+  border-color: var(--border);
+}
+
+.gear:hover,
+.gear:focus-visible {
+  color: var(--accent);
+  outline: none;
 }
