@@ -3,5 +3,6 @@
   "identifier": "default",
   "description": "Capability for the widget window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default",
+    "global-shortcut:default"]
 }

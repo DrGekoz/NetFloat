@@ -49,6 +49,10 @@ pub struct Shared {
     /// The webview's device pixel ratio, reported by the UI. The window's own DPI
     /// says 1.0 on this machine while the layout runs at 1.19.
     pub ui_scale: Mutex<f64>,
+    /// What happened the last time the global shortcut was registered, in words.
+    /// A shortcut another app already owns fails quietly at the OS level, so the
+    /// only way the user learns about it is if we say so.
+    pub hotkey_status: Mutex<String>,
 }
 
 impl Shared {
@@ -100,6 +104,7 @@ impl Shared {
             backdrop: Mutex::new("capture".to_string()),
             cadence_ms: std::sync::atomic::AtomicU64::new(config_cadence),
             ui_scale: Mutex::new(1.0),
+            hotkey_status: Mutex::new("not registered yet".to_string()),
         }
     }
 

@@ -17,7 +17,7 @@ use crate::themes::DEFAULT_THEME;
 /// Bounds every value is held to, so the UI can rely on them.
 pub const CADENCE_RANGE: (u64, u64) = (250, 5000);
 pub const OPACITY_RANGE: (f64, f64) = (0.25, 1.0);
-pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+N";
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+F";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

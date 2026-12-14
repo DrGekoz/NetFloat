@@ -117,6 +117,8 @@ async function reportLayout() {
     describe("#latency"),
     describe("#theme-chip"),
     describe("#gear"),
+    describe("#hotkey-input"),
+    describe("#hotkey-status"),
     `dpr=${window.devicePixelRatio}`,
     `viewport=${window.innerWidth}x${window.innerHeight}`,
     `state=${app.dataset.state}`,
@@ -539,12 +541,70 @@ function renderSettings() {
     ]),
   );
 
-  rows.append(
-    settingRow("hotkey", [choice(config.hotkey, true, () => undefined)]),
-  );
+  const hotkeyHolder = document.createElement("div");
+  hotkeyHolder.className = "hotkey-holder";
+  hotkeyHolder.append(hotkeyControl());
+  const hotkeyStatus = document.createElement("span");
+  hotkeyStatus.className = "hotkey-status";
+  hotkeyStatus.id = "hotkey-status";
+  hotkeyStatus.textContent = "";
+  hotkeyHolder.append(hotkeyStatus);
+  rows.append(settingRow("hotkey", [hotkeyHolder]));
+  void refreshHotkeyStatus();
 
   const path = document.getElementById("settings-path");
   if (path) path.textContent = "%APPDATA%\\NetFloat\\config.toml";
+}
+
+/** The hotkey row: click it, press the combination, Enter saves it. */
+function hotkeyControl(): HTMLElement {
+  const input = document.createElement("input");
+  input.className = "hotkey-input";
+  input.id = "hotkey-input";
+  input.value = config?.hotkey ?? "";
+  input.spellcheck = false;
+  input.title = "Click, press the combination, Enter to save";
+
+  input.addEventListener("keydown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Enter") {
+      void patch({ hotkey: input.value });
+      input.blur();
+      return;
+    }
+    if (event.key === "Escape") {
+      input.value = config?.hotkey ?? "";
+      input.blur();
+      return;
+    }
+    if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+    const parts: string[] = [];
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (event.metaKey) parts.push("Super");
+    const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+    parts.push(key);
+    input.value = parts.join("+");
+  });
+
+  return input;
+}
+
+/** Say out loud whether the shortcut actually registered. */
+async function refreshHotkeyStatus() {
+  const target = document.getElementById("hotkey-status");
+  if (!target) return;
+  if (!invoke) {
+    target.textContent = "preview mode";
+    return;
+  }
+  try {
+    target.textContent = (await invoke("hotkey_status")) as string;
+  } catch (error) {
+    target.textContent = "unknown";
+  }
 }
 
 function openSettings() {
@@ -758,6 +818,18 @@ async function boot() {
     activePalette = current;
     applyPalette(activePalette);
 
+    await subscribe("netfloat://open-settings", () => {
+      openSettings();
+    });
+    await subscribe("netfloat://config", (event) => {
+      const incoming = event.payload as ConfigView | null;
+      if (incoming && typeof incoming === "object") {
+        config = incoming;
+        applyConfig();
+        renderSettings();
+      }
+    });
+
     // Tell Rust the ratio the layout actually uses, then re-apply the current
     // surface so the window matches its CSS size.
     try {
@@ -785,6 +857,8 @@ async function boot() {
           describe("#latency"),
           describe("#theme-chip"),
           describe("#gear"),
+    describe("#hotkey-input"),
+    describe("#hotkey-status"),
           `dpr=${window.devicePixelRatio}`,
           `viewport=${window.innerWidth}x${window.innerHeight}`,
         ].join(" | ");

@@ -2,6 +2,7 @@
 
 mod autostart;
 mod config;
+mod shell;
 mod frost;
 mod history;
 mod model;
@@ -12,7 +13,7 @@ mod units;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 use model::Snapshot;
 use sampler::Shared;
@@ -236,6 +237,9 @@ fn config_set(
     if config.theme != previous.theme {
         *state.theme.lock().unwrap() = resolved;
     }
+    if config.hotkey != previous.hotkey {
+        apply_hotkey(&app, &config.hotkey);
+    }
 
     *state.config.lock().unwrap() = config.clone();
     let _ = tauri::Emitter::emit(&app, "netfloat://config", &config);
@@ -278,11 +282,57 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// Register the global shortcut and record, in words, whether it took.
+///
+/// `register` fails when another app already owns the combination, and a silent
+/// failure here means a key that simply does nothing — so the outcome is stored
+/// where the settings surface can show it.
+fn apply_hotkey(app: &tauri::AppHandle, accelerator: &str) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+
+    let status = match accelerator.parse::<tauri_plugin_global_shortcut::Shortcut>() {
+        Ok(shortcut) => match manager.register(shortcut) {
+            Ok(()) => format!("{accelerator} is active"),
+            Err(error) => {
+                eprintln!("netfloat: hotkey {accelerator} refused: {error}");
+                format!("{accelerator} is unavailable ({error})")
+            }
+        },
+        Err(error) => {
+            eprintln!("netfloat: hotkey {accelerator} is not a valid shortcut: {error}");
+            format!("{accelerator} is not a valid shortcut")
+        }
+    };
+
+    if let Some(shared) = app.try_state::<Arc<Shared>>() {
+        *shared.hotkey_status.lock().unwrap() = status;
+    }
+}
+
+/// What happened to the hotkey, for the settings surface.
+#[tauri::command]
+fn hotkey_status(state: tauri::State<'_, Arc<Shared>>) -> String {
+    state.hotkey_status.lock().unwrap().clone()
+}
+
 pub fn run() {
     let shared = Arc::new(Shared::new());
 
     let app = tauri::Builder::default()
         .manage(shared.clone())
+        .manage(shell::Shell::new())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        shell::toggle_visibility(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             set_surface,
             current_snapshot,
@@ -296,7 +346,8 @@ pub fn run() {
             monitor_count,
             debug_note,
             debug_layout_enabled,
-            set_ui_scale
+            set_ui_scale,
+            hotkey_status
         ])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -336,6 +387,16 @@ pub fn run() {
             };
             eprintln!("netfloat: backdrop = {applied}");
             *shared.backdrop.lock().unwrap() = applied.to_string();
+
+            // Tray, then the shortcut: both need the window to exist, and the
+            // tray menu reads the saved autostart state rather than guessing.
+            {
+                let config = shared.config.lock().unwrap().clone();
+                if let Err(error) = shell::build_tray(app, &config) {
+                    eprintln!("netfloat: no tray icon: {error}");
+                }
+                apply_hotkey(app.handle(), &config.hotkey);
+            }
 
             sampler::spawn(app.handle().clone(), shared.clone(), CADENCE);
             Ok(())

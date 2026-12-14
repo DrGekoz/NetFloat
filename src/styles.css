@@ -574,3 +574,40 @@ body.reduced-motion .wave {
   color: var(--accent);
   outline: none;
 }
+
+/* ---------- hotkey ---------- */
+
+.hotkey-holder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hotkey-input {
+  flex: 0 0 auto;
+  width: 96px;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 9.5px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.hotkey-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.hotkey-status {
+  color: var(--dim);
+  font-size: 8.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
