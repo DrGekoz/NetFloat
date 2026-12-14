@@ -22,6 +22,12 @@ interface Metrics {
   gpuAvailable: boolean;
 }
 
+interface Latency {
+  target: string;
+  ms: number | null;
+  health: "good" | "slow" | "bad" | "timeout";
+}
+
 interface Snapshot {
   seq: number;
   down: Rate;
@@ -31,6 +37,7 @@ interface Snapshot {
   todayDown: Size;
   todayUp: Size;
   metrics: Metrics;
+  latency: Latency | null;
   history: Sample[];
 }
 
@@ -125,6 +132,19 @@ function applyMetrics(metrics: Metrics) {
   text("val-disk", `${short(metrics.diskRead)} · ${short(metrics.diskWrite)}`);
 }
 
+function applyLatency(latency: Latency | null) {
+  const chip = document.getElementById("latency");
+  if (!chip) return;
+  if (!latency) {
+    chip.hidden = true;
+    return;
+  }
+  chip.hidden = false;
+  chip.className = `latency ${latency.health}`;
+  chip.title = `probe: ${latency.target}`;
+  text("latency-text", latency.ms === null ? "timeout" : `${latency.ms} ms`);
+}
+
 function applySnapshot(next: Snapshot) {
   snapshot = next;
   lastSampleAt = performance.now();
@@ -146,6 +166,7 @@ function applySnapshot(next: Snapshot) {
   text("today-up", `${next.todayUp.number} ${next.todayUp.unit}`);
 
   applyMetrics(next.metrics);
+  applyLatency(next.latency ?? null);
 }
 
 function frame() {
@@ -215,6 +236,7 @@ function buildDemoSnapshot(): Snapshot {
       gpuPct: 8,
       gpuAvailable: true,
     },
+    latency: { target: "1.1.1.1", ms: 24, health: "good" },
     history,
   };
 }
@@ -271,7 +293,9 @@ async function boot() {
       `downCol=${rect(".col.down")}`,
       `upCol=${rect(".col.up")}`,
       `upText=${document.getElementById("card-up")?.textContent}`,
+      `meters=${rect(".meters")}`,
       `meta=${rect(".meta")}`,
+      `latencyChip=${rect("#latency")} hidden=${document.getElementById("latency")?.hidden} text=${document.getElementById("latency-text")?.textContent}`,
       `rows=${getComputedStyle(document.getElementById("card")!).gridTemplateRows}`,
       `pillDisplay=${getComputedStyle(document.getElementById("pill")!).display}`,
     ].join(" | ");

@@ -2,6 +2,7 @@
 
 mod gpu;
 mod net;
+mod ping;
 mod system;
 
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::history::{Store, Totals};
-use crate::model::{Metrics, Rate, Size, Snapshot};
+use crate::model::{Latency, Metrics, Rate, Size, Snapshot};
 use crate::units::UnitMode;
 
 use gpu::GpuSampler;
@@ -70,6 +71,9 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
     let mut net = NetSampler::new();
     let mut vitals = SystemSampler::new();
     let mut gpu = GpuSampler::new();
+
+    let latency_state = ping::State::new((ping::DEFAULT_TARGET.to_string(), ping::DEFAULT_PORT));
+    ping::spawn(latency_state.clone());
     let mut history: Vec<[f64; 2]> = Vec::with_capacity(HISTORY_CAPACITY);
     let mut peak_down = 0.0_f64;
     let mut peak_up = 0.0_f64;
@@ -125,6 +129,11 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
                 gpu_pct: gpu_pct.unwrap_or(0.0),
                 gpu_available: gpu.is_some(),
             },
+            latency: latency_state.snapshot().map(|(target, ms, health)| Latency {
+                target,
+                ms,
+                health: health.as_str().to_string(),
+            }),
             history: history.clone(),
         };
 

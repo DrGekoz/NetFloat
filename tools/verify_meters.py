@@ -30,7 +30,17 @@ PS = (
     "$gpu=0;"
     "try{$g=(Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction Stop).CounterSamples;"
     "$gpu=[math]::Round(($g|Measure-Object CookedValue -Maximum).Maximum,1)}catch{};"
-    "[pscustomobject]@{cpu=[math]::Round($cpu,1);ram=$ram;gpu=$gpu}|ConvertTo-Json -Compress"
+    "$tcp=0;"
+    "for($i=0;$i -lt 3;$i++){"
+    "$c=New-Object Net.Sockets.TcpClient;"
+    "$sw=[Diagnostics.Stopwatch]::StartNew();"
+    "try{$c.Connect('1.1.1.1',443);$sw.Stop();$tcp+=$sw.Elapsed.TotalMilliseconds}catch{};"
+    "$c.Close()};"
+    "$tcp=[math]::Round($tcp/3,1);"
+    "$icmp=(Test-Connection -ComputerName 1.1.1.1 -Count 3 -ErrorAction SilentlyContinue | "
+    "Measure-Object -Property ResponseTime -Average).Average;"
+    "[pscustomobject]@{cpu=[math]::Round($cpu,1);ram=$ram;gpu=$gpu;"
+    "tcp_connect_ms=$tcp;icmp_avg_ms=$icmp}|ConvertTo-Json -Compress"
 )
 
 

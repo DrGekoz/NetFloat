@@ -305,7 +305,8 @@ body.staged {
   background: #e8c46a;
 }
 
-.latency.bad .dot {
+.latency.bad .dot,
+.latency.timeout .dot {
   background: #e5735f;
 }
 

@@ -29,8 +29,8 @@ touches it, and puts CPU, RAM, disk and GPU beside the network numbers.
 
 > **Build status — v0.1.0.** Working now: the always-on-top pill, live download/upload
 > rates from OS counters, hover expansion into the card, the mirrored braille waveform,
-> today's transferred totals that survive a restart, and the CPU / RAM / disk / GPU
-> meter row. Everything else described below is the design being built, tracked in the
+> today's transferred totals that survive a restart, the CPU / RAM / disk / GPU meter
+> row, and a latency reading against 1.1.1.1:443 with a good / slow / timeout dot. Everything else described below is the design being built, tracked in the
 > repo's own ticket board. Nothing in this README is claimed as shipped until it is.
 
 ## Why it exists

@@ -51,6 +51,17 @@ pub struct Metrics {
     pub gpu_available: bool,
 }
 
+/// Latency to the probe target, when the probe is switched on.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Latency {
+    pub target: String,
+    /// Averaged round trip. `None` means the last probe timed out.
+    pub ms: Option<u32>,
+    /// `good`, `slow`, `bad` or `timeout`.
+    pub health: String,
+}
+
 /// One sample of the machine, pushed to the UI on every cadence tick.
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +74,7 @@ pub struct Snapshot {
     pub today_down: Size,
     pub today_up: Size,
     pub metrics: Metrics,
+    pub latency: Option<Latency>,
     /// Recent samples, oldest first, as `[down_bps, up_bps]`.
     pub history: Vec<[f64; 2]>,
 }
