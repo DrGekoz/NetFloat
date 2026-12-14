@@ -6,6 +6,7 @@
 const PREFIXES: [&str; 5] = ["", "K", "M", "G", "T"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // `Bits` is read from the config file in the settings ticket.
 pub enum UnitMode {
     Bytes,
     Bits,

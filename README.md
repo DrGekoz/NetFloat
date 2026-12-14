@@ -27,6 +27,11 @@ touches it, and puts CPU, RAM, disk and GPU beside the network numbers.
   <img src="assets/card.png" alt="NetFloat expanded card showing the mirrored braille waveform" width="760">
 </p>
 
+> **Build status — v0.1.0.** Working now: the always-on-top pill, live download/upload
+> rates from OS counters, hover expansion into the card, and the mirrored braille
+> waveform. Everything else described below is the design being built, tracked in the
+> repo's own ticket board. Nothing in this README is claimed as shipped until it is.
+
 ## Why it exists
 
 Every network monitor answers *how much traffic*. Few answer *what shape it is*: a flat
