@@ -12,6 +12,16 @@ interface Size {
   unit: string;
 }
 
+interface Metrics {
+  cpuPct: number;
+  ramPct: number;
+  ramUsed: Size;
+  diskRead: Rate;
+  diskWrite: Rate;
+  gpuPct: number;
+  gpuAvailable: boolean;
+}
+
 interface Snapshot {
   seq: number;
   down: Rate;
@@ -20,6 +30,7 @@ interface Snapshot {
   peakUp: Rate;
   todayDown: Size;
   todayUp: Size;
+  metrics: Metrics;
   history: Sample[];
 }
 
@@ -90,6 +101,30 @@ function text(id: string, value: string) {
   if (node) node.textContent = value;
 }
 
+/** Eight cells, filled to the nearest eighth: a terminal-style bar. */
+function renderBar(id: string, pct: number) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const cells = 8;
+  const clamped = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
+  const filled = Math.round((clamped / 100) * cells);
+  el.innerHTML =
+    (filled > 0 ? `<i>${"█".repeat(filled)}</i>` : "") + "░".repeat(cells - filled);
+}
+
+function applyMetrics(metrics: Metrics) {
+  renderBar("bar-cpu", metrics.cpuPct);
+  renderBar("bar-ram", metrics.ramPct);
+  renderBar("bar-gpu", metrics.gpuAvailable ? metrics.gpuPct : 0);
+
+  text("val-cpu", `${Math.round(metrics.cpuPct)}%`);
+  text("val-ram", `${Math.round(metrics.ramPct)}%`);
+  text("val-gpu", metrics.gpuAvailable ? `${Math.round(metrics.gpuPct)}%` : "--");
+
+  const short = (rate: Rate) => `${rate.number}${rate.unit.replace("/s", "")}`;
+  text("val-disk", `${short(metrics.diskRead)} · ${short(metrics.diskWrite)}`);
+}
+
 function applySnapshot(next: Snapshot) {
   snapshot = next;
   lastSampleAt = performance.now();
@@ -109,6 +144,8 @@ function applySnapshot(next: Snapshot) {
 
   text("today-down", `${next.todayDown.number} ${next.todayDown.unit}`);
   text("today-up", `${next.todayUp.number} ${next.todayUp.unit}`);
+
+  applyMetrics(next.metrics);
 }
 
 function frame() {
@@ -169,6 +206,15 @@ function buildDemoSnapshot(): Snapshot {
     peakUp: demoRate(peakUp),
     todayDown: { bytes: 12_900_000_000, number: "12.0", unit: "GB" },
     todayUp: { bytes: 1_240_000_000, number: "1.15", unit: "GB" },
+    metrics: {
+      cpuPct: 34,
+      ramPct: 61,
+      ramUsed: { bytes: 12_600_000_000, number: "11.7", unit: "GB" },
+      diskRead: demoRate(12_400_000),
+      diskWrite: demoRate(3_100_000),
+      gpuPct: 8,
+      gpuAvailable: true,
+    },
     history,
   };
 }

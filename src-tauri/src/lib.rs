@@ -16,7 +16,7 @@ use sampler::Shared;
 /// Resting size of the widget, in logical pixels.
 pub const PILL: (f64, f64) = (208.0, 36.0);
 /// Expanded size of the widget, in logical pixels.
-pub const CARD: (f64, f64) = (380.0, 156.0);
+pub const CARD: (f64, f64) = (380.0, 184.0);
 /// Gap between the widget and the work-area edge on first run.
 const MARGIN: i32 = 12;
 /// Sampling cadence. Made configurable in the settings ticket.

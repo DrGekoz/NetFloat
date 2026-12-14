@@ -36,6 +36,21 @@ impl Size {
     }
 }
 
+/// The machine's own vitals, beside the network numbers.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Metrics {
+    pub cpu_pct: f64,
+    pub ram_pct: f64,
+    pub ram_used: Size,
+    pub disk_read: Rate,
+    pub disk_write: Rate,
+    pub gpu_pct: f64,
+    /// False when the platform has no GPU counters at all, so the UI can say so
+    /// instead of drawing a permanent zero.
+    pub gpu_available: bool,
+}
+
 /// One sample of the machine, pushed to the UI on every cadence tick.
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +62,7 @@ pub struct Snapshot {
     pub peak_up: Rate,
     pub today_down: Size,
     pub today_up: Size,
+    pub metrics: Metrics,
     /// Recent samples, oldest first, as `[down_bps, up_bps]`.
     pub history: Vec<[f64; 2]>,
 }

@@ -1,6 +1,8 @@
 //! The sampling thread: owns the cadence and every OS counter read.
 
+mod gpu;
 mod net;
+mod system;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,10 +10,12 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::history::{Store, Totals};
-use crate::model::{Rate, Size, Snapshot};
+use crate::model::{Metrics, Rate, Size, Snapshot};
 use crate::units::UnitMode;
 
+use gpu::GpuSampler;
 pub use net::NetSampler;
+use system::SystemSampler;
 
 /// Samples kept for the waveform, oldest first.
 pub const HISTORY_CAPACITY: usize = 600;
@@ -64,6 +68,8 @@ pub fn spawn(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
 
 fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
     let mut net = NetSampler::new();
+    let mut vitals = SystemSampler::new();
+    let mut gpu = GpuSampler::new();
     let mut history: Vec<[f64; 2]> = Vec::with_capacity(HISTORY_CAPACITY);
     let mut peak_down = 0.0_f64;
     let mut peak_up = 0.0_f64;
@@ -79,6 +85,8 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
         previous = now;
 
         let (down, up) = net.poll(elapsed);
+        let vitals = vitals.poll(elapsed);
+        let gpu_pct = gpu.as_mut().and_then(|sampler| sampler.poll());
 
         peak_down = peak_down.max(down);
         peak_up = peak_up.max(up);
@@ -108,6 +116,15 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
             peak_up: Rate::new(peak_up, mode),
             today_down: Size::new(today_down, mode),
             today_up: Size::new(today_up, mode),
+            metrics: Metrics {
+                cpu_pct: vitals.cpu_pct,
+                ram_pct: vitals.ram_pct,
+                ram_used: Size::new(vitals.ram_used, mode),
+                disk_read: Rate::new(vitals.disk_read_bps, mode),
+                disk_write: Rate::new(vitals.disk_write_bps, mode),
+                gpu_pct: gpu_pct.unwrap_or(0.0),
+                gpu_available: gpu.is_some(),
+            },
             history: history.clone(),
         };
 
