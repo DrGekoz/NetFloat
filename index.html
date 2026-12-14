@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NetFloat</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <div id="app" data-state="rest">
+      <section id="pill" class="glass" data-tauri-drag-region>
+        <span class="readout">
+          <span class="arrow down" aria-hidden="true">↓</span>
+          <span class="num" id="pill-down">0</span>
+          <span class="unit" id="pill-down-unit">B/s</span>
+        </span>
+        <span class="readout">
+          <span class="arrow up" aria-hidden="true">↑</span>
+          <span class="num" id="pill-up">0</span>
+          <span class="unit" id="pill-up-unit">B/s</span>
+        </span>
+      </section>
+
+      <section id="card" class="glass">
+        <canvas id="wave" aria-label="download and upload waveform"></canvas>
+
+        <div class="rates">
+          <div class="col down">
+            <div class="line">
+              <span class="arrow" aria-hidden="true">↓</span>
+              <span class="num" id="card-down">0</span>
+              <span class="unit" id="card-down-unit">B/s</span>
+            </div>
+            <div class="peak">peak <em id="peak-down">0 B/s</em></div>
+          </div>
+          <div class="col up">
+            <div class="line">
+              <span class="arrow" aria-hidden="true">↑</span>
+              <span class="num" id="card-up">0</span>
+              <span class="unit" id="card-up-unit">B/s</span>
+            </div>
+            <div class="peak">peak <em id="peak-up">0 B/s</em></div>
+          </div>
+        </div>
+
+        <div class="meta">
+          <span class="today">today <em id="today-down">0 B</em> down · <em id="today-up">0 B</em> up</span>
+          <span class="latency" id="latency" hidden>
+            <i class="dot" id="latency-dot"></i><span id="latency-text">--</span>
+          </span>
+        </div>
+      </section>
+    </div>
+  </body>
+</html>
