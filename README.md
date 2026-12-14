@@ -30,8 +30,20 @@ touches it, and puts CPU, RAM, disk and GPU beside the network numbers.
 > **Build status — v0.1.0.** Working now: the always-on-top pill, live download/upload
 > rates from OS counters, hover expansion into the card, the mirrored braille waveform,
 > today's transferred totals that survive a restart, the CPU / RAM / disk / GPU meter
-> row, and a latency reading against 1.1.1.1:443 with a good / slow / timeout dot. Everything else described below is the design being built, tracked in the
+> row, a latency reading against 1.1.1.1:443 with a good / slow / timeout dot, the 22
+> built-in palettes plus custom TOML themes with a live-previewing picker, and a frosted
+> backdrop captured and blurred in Rust. Everything else described below is the design
+> being built, tracked in the
 > repo's own ticket board. Nothing in this README is claimed as shipped until it is.
+
+### Why the frost is captured, not borrowed
+
+Windows 11 22H2 removed the blur-behind accent, and on this build both acrylic and the
+DWM system backdrop paint an opaque tint instead of blurring what is behind — measured,
+not assumed: the same band of the widget read identical pixels over a white text window
+and over a dark desktop. So the widget captures the desktop around itself, blurs that
+capture, and puts the glass wash over it. The trade is honest: it is a snapshot
+refreshed a few times a second, not a live composition.
 
 ## Why it exists
 

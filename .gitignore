@@ -30,3 +30,7 @@ src-tauri/gen
 # local planning: the spec and the ticket board stay out of the public repo
 .scratch
 docs/ultrapowers
+
+# Python tooling
+__pycache__/
+*.pyc

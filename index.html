@@ -70,10 +70,21 @@
 
         <div class="meta">
           <span class="today">today <em id="today-down">0 B</em> down · <em id="today-up">0 B</em> up</span>
-          <span class="latency" id="latency" hidden>
-            <i class="dot" id="latency-dot"></i><span id="latency-text">--</span>
+          <span class="meta-right">
+            <span class="latency" id="latency" hidden>
+              <i class="dot" id="latency-dot"></i><span id="latency-text">--</span>
+            </span>
+            <button type="button" class="theme-chip" id="theme-chip" title="Change theme">atelier</button>
           </span>
         </div>
+      </section>
+
+      <section id="picker" class="glass" aria-label="theme picker">
+        <div class="picker-head">
+          <span class="picker-title">theme</span>
+          <span class="picker-hint">hover to preview · click to apply · esc closes</span>
+        </div>
+        <div class="picker-grid" id="picker-grid"></div>
       </section>
       </div>
     </div>

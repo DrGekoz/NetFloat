@@ -10,9 +10,15 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
+use crate::config::{Config, ConfigStore};
 use crate::history::{Store, Totals};
 use crate::model::{Latency, Metrics, Rate, Size, Snapshot};
+use crate::themes::{PaletteDto, Registry};
 use crate::units::UnitMode;
+
+/// Default latency probe target, re-exported for the config defaults.
+pub const DEFAULT_LATENCY_HOST: &str = ping::DEFAULT_TARGET;
+pub const DEFAULT_LATENCY_PORT: u16 = ping::DEFAULT_PORT;
 
 use gpu::GpuSampler;
 pub use net::NetSampler;
@@ -29,18 +35,56 @@ pub struct Shared {
     pub mode: Mutex<Option<UnitMode>>,
     pub totals: Mutex<Totals>,
     pub store: Store,
+    pub settings: ConfigStore,
+    pub config: Mutex<Config>,
+    pub registry: Registry,
+    pub theme: Mutex<PaletteDto>,
+    /// Which backdrop the window actually got: `dwm`, `capture` or `off`.
+    pub backdrop: Mutex<String>,
 }
 
 impl Shared {
     pub fn new() -> Self {
         let store = Store::new();
         let totals = store.load();
+        let settings = ConfigStore::new();
+        let config = settings.load();
+        let registry = Registry::load();
+        let theme = registry.resolve(&config.theme);
+        let mode = UnitMode::from_name(&config.units);
+
         Self {
             last: Mutex::new(None),
-            mode: Mutex::new(None),
+            mode: Mutex::new(Some(mode)),
             totals: Mutex::new(totals),
             store,
+            settings,
+            config: Mutex::new(config),
+            registry,
+            theme: Mutex::new(theme),
+            backdrop: Mutex::new("capture".to_string()),
         }
+    }
+
+    /// Resolve, store and persist a theme by name. The UI is told separately.
+    pub fn select_theme(&self, name: &str) -> Result<PaletteDto, String> {
+        let palette = self.registry.resolve(name);
+        if name.trim() != palette.name {
+            return Err(format!("no theme named {name:?}"));
+        }
+        {
+            let mut config = self.config.lock().unwrap();
+            config.theme = palette.name.clone();
+            if let Err(error) = self.settings.save(&config) {
+                eprintln!("netfloat: could not save the theme choice: {error}");
+            }
+        }
+        *self.theme.lock().unwrap() = palette.clone();
+        Ok(palette)
+    }
+
+    pub fn themes(&self) -> Vec<PaletteDto> {
+        self.registry.all()
     }
 
     pub fn unit_mode(&self) -> UnitMode {
@@ -72,7 +116,11 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
     let mut vitals = SystemSampler::new();
     let mut gpu = GpuSampler::new();
 
-    let latency_state = ping::State::new((ping::DEFAULT_TARGET.to_string(), ping::DEFAULT_PORT));
+    let latency = shared.config.lock().unwrap().clone();
+    let latency_state = ping::State::new((latency.latency_host.clone(), latency.latency_port));
+    latency_state
+        .enabled
+        .store(latency.latency_enabled, std::sync::atomic::Ordering::Relaxed);
     ping::spawn(latency_state.clone());
     let mut history: Vec<[f64; 2]> = Vec::with_capacity(HISTORY_CAPACITY);
     let mut peak_down = 0.0_f64;

@@ -6,13 +6,28 @@
 const PREFIXES: [&str; 5] = ["", "K", "M", "G", "T"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // `Bits` is read from the config file in the settings ticket.
 pub enum UnitMode {
     Bytes,
     Bits,
 }
 
 impl UnitMode {
+    /// The config spelling: `bytes` or `bits`. Unknown values mean bytes, which
+    /// is flow's own default and the safer read for a network figure.
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_lowercase().as_str() {
+            "bits" | "bit" | "b" => UnitMode::Bits,
+            _ => UnitMode::Bytes,
+        }
+    }
+
+    pub fn as_name(self) -> &'static str {
+        match self {
+            UnitMode::Bytes => "bytes",
+            UnitMode::Bits => "bits",
+        }
+    }
+
     fn base(self) -> &'static str {
         match self {
             UnitMode::Bytes => "B",

@@ -28,6 +28,26 @@ interface Latency {
   health: "good" | "slow" | "bad" | "timeout";
 }
 
+type Surface = "rest" | "card" | "picker";
+
+interface PaletteDto {
+  name: string;
+  description: string;
+  group: string;
+  dim: string;
+  muted: string;
+  text: string;
+  border: string;
+  accent: string;
+  good: string;
+  warn: string;
+  bad: string;
+  down: string[];
+  up: string[];
+  background: string;
+  custom: boolean;
+}
+
 interface Snapshot {
   seq: number;
   down: Rate;
@@ -43,7 +63,8 @@ interface Snapshot {
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const params = new URLSearchParams(window.location.search);
-const wantsCard = params.get("state") === "card";
+const wantsCard = params.get("state") === "card" || params.get("state") === "picker";
+const wantsPicker = params.get("state") === "picker";
 
 const app = document.getElementById("app")!;
 const canvas = document.getElementById("wave") as HTMLCanvasElement;
@@ -54,19 +75,43 @@ let invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) 
 let snapshot: Snapshot | null = null;
 let lastSampleAt = performance.now();
 let cadenceMs = 1000;
-let expanded = false;
+let surface: Surface = "rest";
 let pinned = false;
 let collapseTimer: number | null = null;
+let palettes: PaletteDto[] = [];
+let activePalette: PaletteDto | null = null;
 
-/* ---------------- expansion ---------------- */
+/* ---------------- surface + palette ---------------- */
 
-function setExpanded(next: boolean) {
-  if (next === expanded) return;
-  expanded = next;
-  app.dataset.state = next ? "card" : "rest";
-  if (invoke) void invoke("set_expanded", { expanded: next });
+function setSurface(next: Surface) {
+  if (next === surface) return;
+  surface = next;
+  app.dataset.state = next;
+  if (invoke) {
+    void invoke("set_surface", { surface: next });
+    // The window moves and resizes; recapture once it has settled.
+    window.setTimeout(() => void refreshFrost(), 220);
+  }
   // Resizing the window changes the canvas box; re-measure on the next frame.
   requestAnimationFrame(() => wave.resize());
+}
+
+/** Capture the desktop around the widget, already blurred by Rust, and use it as
+ * the glass backdrop. Windows' own blur is dead on this build, so this is the
+ * real thing rather than a flat panel. */
+async function refreshFrost() {
+  if (!invoke) return;
+  try {
+    const url = (await invoke("frost_backdrop")) as string | null;
+    if (typeof url === "string" && url.startsWith("data:image/png")) {
+      document.documentElement.style.setProperty("--frost", `url("${url}")`);
+    } else {
+      // DWM is drawing the backdrop (or the effect is off): no capture layer.
+      document.documentElement.style.removeProperty("--frost");
+    }
+  } catch (error) {
+    console.error("netfloat: could not capture the backdrop", error);
+  }
 }
 
 function expand() {
@@ -74,31 +119,222 @@ function expand() {
     clearTimeout(collapseTimer);
     collapseTimer = null;
   }
-  setExpanded(true);
+  if (surface === "rest") setSurface("card");
 }
 
 function collapseSoon() {
-  if (pinned) return;
+  if (pinned || surface !== "card") return;
   if (collapseTimer !== null) clearTimeout(collapseTimer);
   collapseTimer = window.setTimeout(() => {
     collapseTimer = null;
-    if (!pinned) setExpanded(false);
+    if (!pinned && surface === "card") setSurface("rest");
   }, 400);
 }
 
 app.addEventListener("pointerenter", expand);
 app.addEventListener("pointerleave", collapseSoon);
 
-app.addEventListener("click", () => {
+app.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement | null;
+  // The picker and the theme chip manage their own clicks; a click inside them
+  // must not also toggle the pin underneath.
+  if (target && target.closest("#picker, .theme-chip")) return;
   pinned = !pinned;
   if (pinned) expand();
+  else if (surface !== "rest") setSurface("rest");
 });
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && pinned) {
-    pinned = false;
-    setExpanded(false);
+  if (event.key !== "Escape") return;
+  if (surface === "picker") {
+    closePicker();
+    return;
   }
+  if (pinned) {
+    pinned = false;
+    setSurface("rest");
+  }
+});
+
+/* ---------------- palettes ---------------- */
+
+/** Browser-only palettes so the surface can be staged without the Rust core. */
+const DEMO_PALETTES: PaletteDto[] = [
+  {
+    name: "atelier",
+    description: "sea-glass sage download, vivid cyan upload",
+    group: "Flow",
+    dim: "#a5bbb7",
+    muted: "#d0e0dc",
+    text: "#e5f0ed",
+    border: "#405a56",
+    accent: "#a6d189",
+    good: "#6fdc9a",
+    warn: "#e8c46a",
+    bad: "#e5735f",
+    down: ["#4fa991", "#69c49b", "#91d588", "#c0e795", "#f0f7b0"],
+    up: ["#489fc0", "#5ebfd1", "#7fd8d8", "#a8ebe0", "#e0fcef"],
+    background: "rgba(14, 19, 22, 0.58)",
+    custom: false,
+  },
+  {
+    name: "dracula",
+    description: "gothic lavender and vibrant green",
+    group: "Cool",
+    dim: "#8be9fd",
+    muted: "#bd93f9",
+    text: "#f8f8f2",
+    border: "#44475a",
+    accent: "#ff79c6",
+    good: "#6fdc9a",
+    warn: "#e8c46a",
+    bad: "#e5735f",
+    down: ["#7c68c8", "#987fe2", "#bd93f9", "#d6acff", "#f0daff"],
+    up: ["#32a868", "#45c67a", "#50fa7b", "#8afba8", "#c9fdd7"],
+    background: "rgba(14, 16, 22, 0.58)",
+    custom: false,
+  },
+  {
+    name: "nord",
+    description: "polar frost blues and quiet contrast",
+    group: "Cool",
+    dim: "#9fb3cc",
+    muted: "#c6d3e2",
+    text: "#e5e9f0",
+    border: "#3b4252",
+    accent: "#88c0d0",
+    good: "#6fdc9a",
+    warn: "#e8c46a",
+    bad: "#e5735f",
+    down: ["#5e81ac", "#6f9bc2", "#81a1c1", "#88c0d0", "#c5e4ed"],
+    up: ["#4c8c8a", "#66a8a5", "#8fbcbb", "#a3be8c", "#d4e6c8"],
+    background: "rgba(13, 16, 21, 0.58)",
+    custom: false,
+  },
+  {
+    name: "gruvbox",
+    description: "warm moss green and muted aqua",
+    group: "Earth",
+    dim: "#b5a28c",
+    muted: "#d4c5a8",
+    text: "#ebdbb2",
+    border: "#3c3836",
+    accent: "#fe8019",
+    good: "#6fdc9a",
+    warn: "#e8c46a",
+    bad: "#e5735f",
+    down: ["#689d6a", "#82b164", "#98bb5a", "#b8bb26", "#e2e08c"],
+    up: ["#458588", "#64a398", "#83a598", "#a8c5b8", "#d5e6dc"],
+    background: "rgba(13, 15, 18, 0.58)",
+    custom: false,
+  },
+];
+
+function rgba(hex: string, alpha: number) {
+  const value = hex.replace("#", "");
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** Push a palette into the CSS custom properties every surface reads. */
+function applyPalette(palette: PaletteDto) {
+  const root = document.documentElement.style;
+  root.setProperty("--bg", palette.background);
+  root.setProperty("--bg-hover", palette.background);
+  root.setProperty("--text", palette.text);
+  root.setProperty("--muted", palette.muted);
+  root.setProperty("--dim", palette.dim);
+  root.setProperty("--accent", palette.accent);
+  root.setProperty("--border", rgba(palette.border, 0.38));
+  root.setProperty("--border-strong", rgba(palette.border, 0.62));
+  palette.down.forEach((colour, index) => root.setProperty(`--down-${index}`, colour));
+  palette.up.forEach((colour, index) => root.setProperty(`--up-${index}`, colour));
+
+  wave.setPalette({ down: palette.down, up: palette.up, axis: rgba(palette.dim, 0.55) });
+
+  const chip = document.getElementById("theme-chip");
+  if (chip) chip.textContent = palette.name;
+  document.body.dataset.theme = palette.name;
+}
+
+function markActiveTheme(name: string) {
+  for (const button of document.querySelectorAll<HTMLElement>(".swatch")) {
+    button.classList.toggle("active", button.dataset.name === name);
+  }
+}
+
+function buildPicker() {
+  const grid = document.getElementById("picker-grid");
+  if (!grid) return;
+  grid.replaceChildren();
+
+  for (const palette of palettes) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "swatch";
+    button.dataset.name = palette.name;
+    button.title = palette.description || palette.name;
+
+    const name = document.createElement("span");
+    name.className = "swatch-name";
+    name.textContent = palette.name;
+
+    const bar = document.createElement("span");
+    bar.className = "swatch-bar";
+    bar.style.background = `linear-gradient(90deg, ${palette.down.join(", ")})`;
+
+    button.append(name, bar);
+    button.addEventListener("pointerenter", () => applyPalette(palette));
+    button.addEventListener("focus", () => applyPalette(palette));
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void commitTheme(palette.name);
+    });
+    grid.append(button);
+  }
+
+  // Leaving the list without choosing puts the saved palette back.
+  grid.addEventListener("pointerleave", () => {
+    if (activePalette) applyPalette(activePalette);
+  });
+  markActiveTheme(activePalette?.name ?? "");
+}
+
+async function commitTheme(name: string) {
+  if (invoke) {
+    try {
+      activePalette = (await invoke("set_theme", { name })) as PaletteDto;
+    } catch (error) {
+      console.error("netfloat: theme switch failed", error);
+      return;
+    }
+  } else {
+    const found = palettes.find((palette) => palette.name === name);
+    if (found) activePalette = found;
+  }
+  if (!activePalette) return;
+  applyPalette(activePalette);
+  markActiveTheme(activePalette.name);
+}
+
+function openPicker() {
+  pinned = true;
+  buildPicker();
+  setSurface("picker");
+}
+
+function closePicker() {
+  pinned = false;
+  if (activePalette) applyPalette(activePalette);
+  setSurface("card");
+}
+
+document.getElementById("theme-chip")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (surface === "picker") closePicker();
+  else openPicker();
 });
 
 /* ---------------- rendering ---------------- */
@@ -254,18 +490,41 @@ async function boot() {
       name: string,
       handler: (payload: { payload: T }) => void,
     ) => Promise<() => void>;
+    const [list, current] = await Promise.all([
+      call("themes_list") as Promise<PaletteDto[]>,
+      call("active_theme") as Promise<PaletteDto>,
+    ]);
+    palettes = list;
+    activePalette = current;
+    applyPalette(activePalette);
+
+    await refreshFrost();
+    // The desktop behind can change at any time; refresh while we are visible.
+    window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshFrost();
+    }, 2500);
+
     const initial = (await call("current_snapshot")) as Snapshot | null;
     if (initial) applySnapshot(initial);
 
     await subscribe<Snapshot>("netfloat://sample", (received) => applySnapshot(received.payload));
+    await subscribe<PaletteDto>("netfloat://theme", (received) => {
+      activePalette = received.payload;
+      applyPalette(activePalette);
+      markActiveTheme(activePalette.name);
+    });
   } else {
+    palettes = DEMO_PALETTES;
+    activePalette = DEMO_PALETTES[0];
+    applyPalette(activePalette);
     applySnapshot(buildDemoSnapshot());
   }
 
   if (wantsCard) {
     pinned = true;
-    expanded = true;
-    app.dataset.state = "card";
+    surface = wantsPicker ? "picker" : "card";
+    app.dataset.state = surface;
+    if (wantsPicker) buildPicker();
     requestAnimationFrame(() => wave.resize());
   }
 
@@ -273,10 +532,18 @@ async function boot() {
     document.body.classList.add("staged");
     const stage = document.getElementById("stage")!;
     stage.style.width = wantsCard ? "380px" : "208px";
-    stage.style.height = wantsCard ? "156px" : "36px";
+    stage.style.height = wantsPicker ? "296px" : wantsCard ? "184px" : "36px";
   }
 
   if (params.get("debug") === "1") {
+    const rel = (selector: string, base: string) => {
+      const node = document.querySelector(selector);
+      const anchor = document.querySelector(base);
+      if (!node || !anchor) return "missing";
+      const box = node.getBoundingClientRect();
+      const origin = anchor.getBoundingClientRect();
+      return `${Math.round(box.x - origin.x)},${Math.round(box.y - origin.y)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+    };
     const rect = (selector: string) => {
       const node = document.querySelector(selector);
       if (!node) return "missing";
@@ -295,6 +562,12 @@ async function boot() {
       `upText=${document.getElementById("card-up")?.textContent}`,
       `meters=${rect(".meters")}`,
       `meta=${rect(".meta")}`,
+      `picker=${rect("#picker")}`,
+      `chipRel=${rel("#theme-chip", "#card")} latencyRel=${rel("#latency", "#card")} metaRel=${rel(".meta", "#card")}`,
+      `themeChip=${rect("#theme-chip")} text=${document.getElementById("theme-chip")?.textContent}`,
+      `swatches=${document.querySelectorAll(".swatch").length}`,
+      `swatchRel=${(() => { const buttons = document.querySelectorAll(".swatch"); const second = buttons[1]; const picker = document.getElementById("picker"); if (!second || !picker) return "missing"; const b = second.getBoundingClientRect(); const p = picker.getBoundingClientRect(); return `${Math.round(b.x - p.x)},${Math.round(b.y - p.y)} ${Math.round(b.width)}x${Math.round(b.height)}`; })()}`,
+      `gridScroll=${document.getElementById("picker-grid")?.scrollHeight ?? 0}/${document.getElementById("picker-grid")?.clientHeight ?? 0}`,
       `latencyChip=${rect("#latency")} hidden=${document.getElementById("latency")?.hidden} text=${document.getElementById("latency-text")?.textContent}`,
       `rows=${getComputedStyle(document.getElementById("card")!).gridTemplateRows}`,
       `pillDisplay=${getComputedStyle(document.getElementById("pill")!).display}`,

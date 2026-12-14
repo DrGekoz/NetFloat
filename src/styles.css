@@ -4,8 +4,8 @@
 :root {
   --font: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace;
 
-  --bg: rgba(10, 13, 18, 0.88);
-  --bg-hover: rgba(12, 16, 22, 0.94);
+  --bg: rgba(10, 13, 18, 0.58);
+  --bg-hover: rgba(12, 16, 22, 0.66);
   --border: rgba(88, 110, 140, 0.28);
   --border-strong: rgba(120, 150, 185, 0.45);
 
@@ -74,14 +74,25 @@ body.staged {
   display: none;
 }
 
-#app[data-state="card"] #pill {
+#app[data-state="card"] #pill,
+#app[data-state="picker"] #pill,
+#app[data-state="picker"] #card {
   display: none;
 }
 
 .glass {
   position: absolute;
   inset: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  /* Wash first so it sits over the captured backdrop, not under it. The image is
+     the desktop behind the widget, already blurred in Rust. */
+  background-image: linear-gradient(var(--bg), var(--bg)), var(--frost, none);
+  background-size: cover, cover;
+  /* The capture is always the card's area; the pill sits in its bottom-right
+     corner, so anchoring there keeps the small surface sampling the right part
+     of the same image instead of a random crop. */
+  background-position: center, right bottom;
+  background-repeat: no-repeat, no-repeat;
   border: 1px solid var(--border);
   box-shadow:
     0 6px 22px rgba(0, 0, 0, 0.45),
@@ -90,7 +101,9 @@ body.staged {
 }
 
 #app:hover .glass {
-  background: var(--bg-hover);
+  /* Colour only: the shorthand here would drop the captured backdrop image,
+     which is exactly when you can see it (the card is only open while hovered). */
+  background-color: var(--bg-hover);
   border-color: var(--border-strong);
 }
 
@@ -315,4 +328,116 @@ body.staged {
   .glass {
     transition: none;
   }
+}
+
+/* ---------- theme chip ---------- */
+
+.meta-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.theme-chip {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font-family: var(--font);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.theme-chip:hover,
+.theme-chip:focus-visible {
+  color: var(--accent);
+  outline: none;
+}
+
+/* ---------- theme picker ---------- */
+
+#picker {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+#app[data-state="picker"] #picker {
+  display: flex;
+}
+
+.picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.picker-title {
+  color: var(--accent);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.picker-hint {
+  color: var(--dim);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  font-family: var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.swatch:hover,
+.swatch:focus-visible {
+  border-color: var(--border-strong);
+  outline: none;
+}
+
+.swatch.active {
+  border-color: var(--accent);
+}
+
+.swatch-name {
+  color: var(--muted);
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.swatch.active .swatch-name {
+  color: var(--text);
+}
+
+.swatch-bar {
+  height: 3px;
+  border-radius: 2px;
 }
