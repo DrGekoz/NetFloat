@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 
+use crate::history::{Store, Totals};
 use crate::model::{Rate, Size, Snapshot};
 use crate::units::UnitMode;
 
@@ -14,17 +15,42 @@ pub use net::NetSampler;
 
 /// Samples kept for the waveform, oldest first.
 pub const HISTORY_CAPACITY: usize = 600;
+/// How often today's totals are written while running. Quitting also writes them.
+const SAVE_EVERY_TICKS: u64 = 15;
 
-/// State shared with the command handlers.
-#[derive(Default)]
+/// State shared with the command handlers and the exit hook.
 pub struct Shared {
     pub last: Mutex<Option<Snapshot>>,
     pub mode: Mutex<Option<UnitMode>>,
+    pub totals: Mutex<Totals>,
+    pub store: Store,
 }
 
 impl Shared {
+    pub fn new() -> Self {
+        let store = Store::new();
+        let totals = store.load();
+        Self {
+            last: Mutex::new(None),
+            mode: Mutex::new(None),
+            totals: Mutex::new(totals),
+            store,
+        }
+    }
+
     pub fn unit_mode(&self) -> UnitMode {
         self.mode.lock().unwrap().unwrap_or(UnitMode::Bytes)
+    }
+
+    /// Write today's totals now. Called while running and again on exit.
+    pub fn flush(&self) {
+        let totals = self.totals.lock().unwrap().clone();
+        if let Err(error) = self.store.save(&totals) {
+            eprintln!(
+                "netfloat: could not write today's totals to {}: {error}",
+                self.store.path().display()
+            );
+        }
     }
 }
 
@@ -41,9 +67,8 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
     let mut history: Vec<[f64; 2]> = Vec::with_capacity(HISTORY_CAPACITY);
     let mut peak_down = 0.0_f64;
     let mut peak_up = 0.0_f64;
-    let mut today_down = 0_u64;
-    let mut today_up = 0_u64;
     let mut seq = 0_u64;
+    let mut ticks_since_save = 0_u64;
     let mut previous = Instant::now();
 
     loop {
@@ -57,8 +82,16 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
 
         peak_down = peak_down.max(down);
         peak_up = peak_up.max(up);
-        today_down = today_down.saturating_add((down * elapsed).round() as u64);
-        today_up = today_up.saturating_add((up * elapsed).round() as u64);
+        let (today_down, today_up) = {
+            let mut totals = shared.totals.lock().unwrap();
+            if totals.roll_if_stale() {
+                // A new day starts at zero, and the fresh file is written at once
+                // rather than leaving yesterday's numbers on disk.
+                ticks_since_save = SAVE_EVERY_TICKS;
+            }
+            totals.add(down, up, elapsed);
+            (totals.down, totals.up)
+        };
 
         history.push([down, up]);
         if history.len() > HISTORY_CAPACITY {
@@ -80,5 +113,11 @@ fn run(app: AppHandle, shared: Arc<Shared>, cadence: Duration) {
 
         *shared.last.lock().unwrap() = Some(snapshot.clone());
         let _ = app.emit("netfloat://sample", &snapshot);
+
+        ticks_since_save += 1;
+        if ticks_since_save >= SAVE_EVERY_TICKS {
+            ticks_since_save = 0;
+            shared.flush();
+        }
     }
 }

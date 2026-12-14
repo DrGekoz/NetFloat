@@ -1,5 +1,6 @@
 //! NetFloat: a breathing network and system widget for the desktop.
 
+mod history;
 mod model;
 mod sampler;
 mod units;
@@ -56,9 +57,9 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 pub fn run() {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::new());
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(shared.clone())
         .invoke_handler(tauri::generate_handler![
             set_expanded,
@@ -84,8 +85,16 @@ pub fn run() {
             sampler::spawn(app.handle().clone(), shared.clone(), CADENCE);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running NetFloat");
+        .build(tauri::generate_context!())
+        .expect("error while building NetFloat");
+
+    app.run(|handle, event| {
+        // Last chance to write today's totals: quitting must never lose the day.
+        if matches!(event, tauri::RunEvent::Exit) {
+            use tauri::Manager;
+            handle.state::<Arc<Shared>>().flush();
+        }
+    });
 }
 
 /// Keep the widget out of Alt-Tab. Tauri's `skip_taskbar` removes the taskbar
