@@ -38,6 +38,8 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Only the tests build a frame from nothing; a real one comes from a capture.
+    #[cfg(test)]
     pub fn new(width: usize, height: usize) -> Self {
         Self {
             width,
