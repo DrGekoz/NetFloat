@@ -31,8 +31,10 @@ touches it, and puts CPU, RAM, disk and GPU beside the network numbers.
 > rates from OS counters, hover expansion into the card, the mirrored braille waveform,
 > today's transferred totals that survive a restart, the CPU / RAM / disk / GPU meter
 > row, a latency reading against 1.1.1.1:443 with a good / slow / timeout dot, the 22
-> built-in palettes plus custom TOML themes with a live-previewing picker, and a frosted
-> backdrop captured and blurred in Rust. Everything else described below is the design
+> built-in palettes plus custom TOML themes with a live-previewing picker, a settings panel
+> that writes straight to the config file in %APPDATA%, a frosted backdrop captured and
+> blurred in Rust, a tray icon with a menu, a rebindable global hotkey (Ctrl+Alt+F), drag
+> to move with the position remembered, and a native right-click menu. Everything else described below is the design
 > being built, tracked in the
 > repo's own ticket board. Nothing in this README is claimed as shipped until it is.
 
