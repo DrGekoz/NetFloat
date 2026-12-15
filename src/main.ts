@@ -157,7 +157,7 @@ function expand() {
 }
 
 function collapseSoon() {
-  if (pinned || surface !== "card") return;
+  if (pinned || surface !== "card" || dragging) return;
   if (collapseTimer !== null) clearTimeout(collapseTimer);
   collapseTimer = window.setTimeout(() => {
     collapseTimer = null;
@@ -165,15 +165,36 @@ function collapseSoon() {
   }, 400);
 }
 
-app.addEventListener("pointerenter", expand);
-app.addEventListener("pointerleave", collapseSoon);
+app.addEventListener("pointerenter", () => {
+  // Mid-drag the window slides under the pointer again; growing the card there
+  // would resize and jump the window while it is being moved.
+  if (dragging) return;
+  expand();
+});
+app.addEventListener("pointerleave", () => {
+  // A drag moves the window out from under the pointer; that is not leaving.
+  if (dragging) return;
+  collapseSoon();
+});
+
+/** One place for pin/unpin, so the click, Escape and the menu agree. */
+function togglePin() {
+  pinned = !pinned;
+  if (pinned) {
+    expand();
+  } else if (surface !== "rest") {
+    setSurface("rest");
+  }
+}
 
 app.addEventListener("click", (event) => {
   const target = event.target as HTMLElement | null;
   // The picker and the theme chip manage their own clicks; a click inside them
   // must not also toggle the pin underneath.
   if (target && target.closest("#picker, #settings, .theme-chip, .gear")) return;
-  pinned = !pinned;
+  // A drag ends with a click event on some platforms; that is not a pin request.
+  if (dragging) return;
+  togglePin();
   if (pinned) expand();
   else if (surface !== "rest") setSurface("rest");
 });
@@ -193,6 +214,80 @@ window.addEventListener("keydown", (event) => {
     setSurface("rest");
   }
 });
+
+/* ---------------- drag, right-click, per-monitor DPR ---------------- */
+
+// A press that moves is a drag; a press that stays still is a click (which pins).
+// Threshold of 4px keeps a shaky click from turning into a drag.
+let pressing = false;
+let dragging = false;
+let pressX = 0;
+let pressY = 0;
+
+app.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  const target = event.target as HTMLElement | null;
+  if (target && target.closest("button, input, a, #picker, #settings")) return;
+  pressing = true;
+  dragging = false;
+  pressX = event.screenX;
+  pressY = event.screenY;
+});
+
+app.addEventListener("pointermove", (event) => {
+  if (!pressing || dragging) return;
+  if (Math.abs(event.screenX - pressX) + Math.abs(event.screenY - pressY) > 4) {
+    dragging = true;
+    pressing = false;
+    if (invoke) void invoke("begin_drag");
+    watchDragEnd();
+  }
+});
+
+window.addEventListener("pointerup", () => {
+  pressing = false;
+  // Let the click that follows this pointerup see the flag, then clear it.
+  window.setTimeout(() => {
+    dragging = false;
+  }, 0);
+});
+
+/** A started drag belongs to the OS, and the page stops getting pointer events.
+ * Poll the button until it is released, then hand the widget back to hover. */
+function watchDragEnd() {
+  const call = invoke;
+  if (!call) return;
+  const timer = window.setInterval(async () => {
+    let down = false;
+    try {
+      down = (await call("left_button_down")) as boolean;
+    } catch {
+      down = false;
+    }
+    if (!down) {
+      window.clearInterval(timer);
+      dragging = false;
+      // If the pointer came to rest over the widget, the hover state reopens it.
+      if (app.matches(":hover")) expand();
+    }
+  }, 200);
+}
+
+app.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  if (invoke) void invoke("context_menu", { pinned });
+});
+
+// Moving between displays changes the ratio the layout is drawn at; tell Rust so
+// the surface is re-sized for the new monitor.
+let lastScale = window.devicePixelRatio;
+window.setInterval(() => {
+  if (window.devicePixelRatio === lastScale) return;
+  lastScale = window.devicePixelRatio;
+  const call = invoke;
+  if (!call) return;
+  void call("set_ui_scale", { scale: lastScale }).then(() => call("set_surface", { surface }));
+}, 1000);
 
 /* ---------------- palettes ---------------- */
 
@@ -821,6 +916,12 @@ async function boot() {
     await subscribe("netfloat://open-settings", () => {
       openSettings();
     });
+    await subscribe("netfloat://open-picker", () => {
+      openPicker();
+    });
+    await subscribe("netfloat://toggle-pin", () => {
+      togglePin();
+    });
     await subscribe("netfloat://config", (event) => {
       const incoming = event.payload as ConfigView | null;
       if (incoming && typeof incoming === "object") {
@@ -835,6 +936,9 @@ async function boot() {
     try {
       await call("set_ui_scale", { scale: window.devicePixelRatio });
       await call("set_surface", { surface });
+      // Re-applied after the resize, which anchors the bottom-right corner and
+      // would otherwise shift the restored position by the size difference.
+      await call("apply_saved_position");
     } catch (error) {
       console.error("netfloat: could not report the pixel ratio", error);
     }

@@ -45,6 +45,10 @@ pub struct Config {
     pub hotkey: String,
     /// Show the PCM outline behind the event log rather than nothing at all.
     pub show_pcm: bool,
+    /// Where the widget was last dragged to, in physical pixels. Absent means it
+    /// has never been moved, so it should park bottom-right as usual.
+    pub x: Option<i32>,
+    pub y: Option<i32>,
 }
 
 impl Default for Config {
@@ -62,6 +66,8 @@ impl Default for Config {
             reduced_motion: false,
             hotkey: DEFAULT_HOTKEY.to_string(),
             show_pcm: true,
+            x: None,
+            y: None,
         }
     }
 }
@@ -241,6 +247,8 @@ mod tests {
             reduced_motion: true,
             hotkey: "Ctrl+Shift+W".into(),
             show_pcm: false,
+            x: Some(1200),
+            y: Some(640),
         };
         store.save(&config).unwrap();
         assert_eq!(store.load(), config);

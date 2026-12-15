@@ -55,7 +55,6 @@ fn show_and(app: &AppHandle, event: &str) {
 pub fn build_tray(app: &tauri::App, config: &Config) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Show / Hide", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
-    let ports = MenuItem::with_id(app, "ports", "Ports", true, None::<&str>)?;
     let autostart_item = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -72,7 +71,6 @@ pub fn build_tray(app: &tauri::App, config: &Config) -> tauri::Result<()> {
             &toggle,
             &PredefinedMenuItem::separator(app)?,
             &settings,
-            &ports,
             &PredefinedMenuItem::separator(app)?,
             &autostart_item,
             &PredefinedMenuItem::separator(app)?,
@@ -116,6 +114,41 @@ pub fn build_tray(app: &tauri::App, config: &Config) -> tauri::Result<()> {
     }
 
     Ok(())
+}
+
+/// The right-click menu for the widget itself.
+///
+/// Rebuilt on every open because two of its entries describe the current state:
+/// whether the card is pinned, and which unit system is in force. Entries for
+/// Ports, Processes and Elevate join it with those features rather than sitting
+/// there doing nothing.
+pub fn context_menu(app: &AppHandle, pinned: bool, bit_units: bool) -> tauri::Result<Menu<Wry>> {
+    let themes = MenuItem::with_id(app, "ctx-themes", "Themes", true, None::<&str>)?;
+    let units = CheckMenuItem::with_id(app, "ctx-units", "Units in bits", true, bit_units, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "ctx-settings", "Settings", true, None::<&str>)?;
+    let pin = MenuItem::with_id(
+        app,
+        "ctx-pin",
+        if pinned { "Unpin" } else { "Pin" },
+        true,
+        None::<&str>,
+    )?;
+    let hide = MenuItem::with_id(app, "ctx-hide", "Hide", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "ctx-quit", "Quit", true, None::<&str>)?;
+
+    Menu::with_items(
+        app,
+        &[
+            &themes,
+            &units,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &pin,
+            &PredefinedMenuItem::separator(app)?,
+            &hide,
+            &quit,
+        ],
+    )
 }
 
 /// Flip autostart from the tray and keep the check mark and the settings file in

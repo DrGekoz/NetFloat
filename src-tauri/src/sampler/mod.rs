@@ -49,6 +49,16 @@ pub struct Shared {
     /// The webview's device pixel ratio, reported by the UI. The window's own DPI
     /// says 1.0 on this machine while the layout runs at 1.19.
     pub ui_scale: Mutex<f64>,
+    /// A window move waiting to be written to the config, and whether the writer
+    /// thread is already awake. Dragging fires Moved many times a second; the
+    /// writer waits for a quiet half-second and saves once.
+    pub pending_position: Mutex<Option<(i32, i32)>>,
+    pub saving_position: std::sync::atomic::AtomicBool,
+    /// The open context menu, kept alive while it is on screen.
+    pub context_menu: Mutex<Option<tauri::menu::Menu<tauri::Wry>>>,
+    /// Moves until this instant are ours (a surface resize), not the user's, so
+    /// they must not be written to the config as the remembered position.
+    pub ignore_moves_until: Mutex<Option<std::time::Instant>>,
     /// What happened the last time the global shortcut was registered, in words.
     /// A shortcut another app already owns fails quietly at the OS level, so the
     /// only way the user learns about it is if we say so.
@@ -105,6 +115,10 @@ impl Shared {
             cadence_ms: std::sync::atomic::AtomicU64::new(config_cadence),
             ui_scale: Mutex::new(1.0),
             hotkey_status: Mutex::new("not registered yet".to_string()),
+            pending_position: Mutex::new(None),
+            saving_position: std::sync::atomic::AtomicBool::new(false),
+            context_menu: Mutex::new(None),
+            ignore_moves_until: Mutex::new(None),
         }
     }
 

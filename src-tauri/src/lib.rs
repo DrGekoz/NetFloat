@@ -87,6 +87,10 @@ fn set_surface(
     window
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|e| e.to_string())?;
+    // Our own resize is about to produce Moved events; they are not drags and must
+    // not overwrite the remembered position.
+    *state.ignore_moves_until.lock().unwrap() =
+        Some(std::time::Instant::now() + Duration::from_millis(600));
     Ok(())
 }
 
@@ -324,6 +328,38 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(shared.clone())
         .manage(shell::Shell::new())
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            // The right-click menu. The tray entries are handled on the tray
+            // itself, so these ids are prefixed.
+            "ctx-themes" => {
+                let _ = tauri::Emitter::emit(app, "netfloat://open-picker", ());
+            }
+            "ctx-settings" => {
+                let _ = tauri::Emitter::emit(app, "netfloat://open-settings", ());
+            }
+            "ctx-pin" => {
+                let _ = tauri::Emitter::emit(app, "netfloat://toggle-pin", ());
+            }
+            "ctx-hide" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+            "ctx-quit" => app.exit(0),
+            "ctx-units" => {
+                if let Some(shared) = app.try_state::<Arc<Shared>>() {
+                    let config = {
+                        let mut config = shared.config.lock().unwrap();
+                        config.units = if config.units == "bits" { "bytes" } else { "bits" }.into();
+                        let _ = shared.settings.save(&config);
+                        config.clone()
+                    };
+                    *shared.mode.lock().unwrap() = Some(units::UnitMode::from_name(&config.units));
+                    let _ = tauri::Emitter::emit(app, "netfloat://config", &config);
+                }
+            }
+            _ => {}
+        })
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -346,6 +382,10 @@ pub fn run() {
             monitor_count,
             debug_note,
             debug_layout_enabled,
+            begin_drag,
+            context_menu,
+            apply_saved_position,
+            left_button_down,
             set_ui_scale,
             hotkey_status
         ])
@@ -362,9 +402,27 @@ pub fn run() {
                 .focused(false)
                 .build()?;
 
-            let start_monitor = shared.config.lock().unwrap().monitor;
-            park_bottom_right(&window, start_monitor);
+            // A remembered position wins, as long as a monitor still covers it.
+            if let Some((x, y)) = restore_position(&window, &shared) {
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+            } else {
+                let start_monitor = shared.config.lock().unwrap().monitor;
+                park_bottom_right(&window, start_monitor);
+            }
             hide_from_alt_tab(&window);
+
+            // Remember where it was dragged, debounced.
+            let move_shared = shared.clone();
+            let move_window = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Moved(position) = event {
+                    let (width, height) = move_window
+                        .inner_size()
+                        .map(|size| (size.width as i32, size.height as i32))
+                        .unwrap_or((0, 0));
+                    record_move(move_shared.clone(), position.x, position.y, width, height);
+                }
+            });
 
             // Backdrop: ask DWM in the order that works, and fall back to
             // capturing the desktop ourselves when it refuses to blur. The switch
@@ -477,6 +535,140 @@ fn hide_from_alt_tab(window: &tauri::WebviewWindow) {
 
 #[cfg(not(windows))]
 fn hide_from_alt_tab(_window: &tauri::WebviewWindow) {}
+
+/// A position saved by dragging, if a monitor still covers it.
+///
+/// Checking the overlap matters: a monitor can be unplugged between sessions, and
+/// a remembered position on it would put the widget somewhere invisible. Forty
+/// pixels of overlap is enough to grab.
+fn restore_position(window: &tauri::WebviewWindow, shared: &Arc<Shared>) -> Option<(i32, i32)> {
+    let (x, y) = {
+        let config = shared.config.lock().unwrap();
+        (config.x?, config.y?)
+    };
+
+    if let Ok(monitors) = window.available_monitors() {
+        for monitor in monitors.iter() {
+            let origin = monitor.position();
+            let size = monitor.size();
+            let overlaps_x = x + 40 > origin.x && x < origin.x + size.width as i32 - 40;
+            let overlaps_y = y + 20 > origin.y && y < origin.y + size.height as i32 - 20;
+            if overlaps_x && overlaps_y {
+                return Some((x, y));
+            }
+        }
+    }
+
+    eprintln!("netfloat: saved position {x},{y} is not on any connected monitor, parking instead");
+    None
+}
+
+/// Remember a moved window. Every drag fires this many times a second, so the
+/// write happens once the widget has been still for half a second.
+fn record_move(shared: Arc<Shared>, x: i32, y: i32, width: i32, height: i32) {
+    // A surface resize moves the window too, and that is not a position to keep.
+    if let Some(until) = *shared.ignore_moves_until.lock().unwrap() {
+        if std::time::Instant::now() < until {
+            return;
+        }
+    }
+    // Save where the *pill* will sit, not where this surface happens to sit: the
+    // window keeps its bottom-right corner fixed when it grows, so the corner is
+    // the corner whatever surface the drag happened in.
+    let scale = {
+        let reported = *shared.ui_scale.lock().unwrap();
+        if reported > 0.5 {
+            reported
+        } else {
+            1.0
+        }
+    };
+    let pill_w = (PILL.0 * scale).round() as i32;
+    let pill_h = (PILL.1 * scale).round() as i32;
+    let pill_x = x + width - pill_w;
+    let pill_y = y + height - pill_h;
+    *shared.pending_position.lock().unwrap() = Some((pill_x, pill_y));
+    if shared
+        .saving_position
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return;
+    }
+
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let pending = shared.pending_position.lock().unwrap().take();
+        if let Some((x, y)) = pending {
+            {
+                let mut config = shared.config.lock().unwrap();
+                config.x = Some(x);
+                config.y = Some(y);
+                let _ = shared.settings.save(&config);
+            }
+            continue;
+        }
+        shared
+            .saving_position
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        return;
+    });
+}
+
+/// Begin a window drag. The UI calls this once the pointer has actually moved, so
+/// a click that stays still is still a click.
+#[tauri::command]
+fn begin_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    let result = window.start_dragging().map_err(|error| error.to_string());
+    eprintln!("netfloat: begin_drag -> {result:?}");
+    result
+}
+
+/// Whether the left mouse button is down right now.
+///
+/// A started window drag is handed to the OS, which takes the mouse: the page
+/// sees no pointerup when the drag ends. Polling the button is how the UI learns
+/// that the drag is over and the hover state machine can take the widget back.
+#[tauri::command]
+fn left_button_down() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) as u16 & 0x8000) != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Put the window back where the user left it.
+///
+/// Called by the UI once the first surface resize has settled: correcting the
+/// window size anchors the bottom-right corner, which shifts the top-left by the
+/// size difference and would undo the restored position.
+#[tauri::command]
+fn apply_saved_position(window: tauri::WebviewWindow, state: tauri::State<'_, Arc<Shared>>) -> bool {
+    match restore_position(&window, &state) {
+        Some((x, y)) => {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+            true
+        }
+        None => false,
+    }
+}
+
+/// Pop the widget's right-click menu.
+#[tauri::command]
+fn context_menu(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<Shared>>,
+    pinned: bool,
+) -> Result<(), String> {
+    let bits = state.config.lock().unwrap().units == "bits";
+    let menu = shell::context_menu(window.app_handle(), pinned, bits).map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|error| error.to_string())?;
+    // Keep the native menu alive until the next one replaces it; dropping it while
+    // it is still on screen tears the popup down.
+    *state.context_menu.lock().unwrap() = Some(menu);
+    Ok(())
+}
 
 /// Put the widget bottom-right of the chosen monitor's work area.
 fn park_bottom_right(window: &tauri::WebviewWindow, monitor: usize) {
